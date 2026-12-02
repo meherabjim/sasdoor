@@ -1,4 +1,6 @@
 import { apiRequest, ApiError } from "@/lib/api";
+import { shopTz } from "@/lib/shopTime";
+import { money } from "@/lib/shop";
 
 type Wrap<T> = { success: boolean; message?: string; data: T };
 
@@ -28,9 +30,11 @@ export async function uploadFile(file: File): Promise<string> {
 
 export const errMsg = (e: unknown) => (e instanceof ApiError || e instanceof Error ? e.message : "Something went wrong");
 export const num = (v: unknown) => Number(v ?? 0) || 0;
-export const tk = (v: unknown) => `৳${Math.round(num(v)).toLocaleString("en-IN")}`;
+/** A price in the shop's currency (Settings → Company). */
+export const tk = (v: unknown) => money(num(v));
 export const fmtNum = (v: unknown, d = 2) => num(v).toLocaleString("en-IN", { maximumFractionDigits: d });
-export const fmtDate = (v: unknown) => (v ? new Date(String(v)).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }) : "—");
+/** A date as the shop reads it, in the shop's own time zone. */
+export const fmtDate = (v: unknown) => (v ? new Date(String(v)).toLocaleDateString("en-GB", { timeZone: shopTz(), day: "2-digit", month: "short", year: "numeric" }) : "—");
 export const ftin = (v: unknown) => { const x = num(v); const ft = Math.floor(x + 1e-6); const inch = Math.round((x - ft) * 12); return inch === 12 ? `${ft + 1}'0"` : `${ft}'${inch}"`; };
 
 export const STATUS: Record<string, { label: string; tone: "gray" | "blue" | "amber" | "violet" | "green" | "red" }> = {

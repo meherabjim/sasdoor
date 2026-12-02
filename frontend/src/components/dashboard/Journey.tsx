@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { apiRequest } from "@/lib/api";
+import { waNumber } from "@/lib/phone";
+import { useShop as useShopProfile } from "@/lib/shop";
 
 /**
  * Two small things the customer's account was missing.
@@ -53,20 +53,12 @@ export function OrderJourney({ status, ownCarving, L }: { status: string; ownCar
 
 export type Shop = { name: string; phone: string | null; address: string | null };
 
-/** The shop's contact details, asked once per page. */
+/** The shop's contact details (one request for the whole page, shared with the rest of the site); null until they arrive. */
 export function useShop(): Shop | null {
-  const [shop, setShop] = useState<Shop | null>(null);
-  useEffect(() => {
-    apiRequest<{ data: Shop }>("/api/public/shop").then((r) => setShop(r.data)).catch(() => {});
-  }, []);
-  return shop;
+  const s = useShopProfile();
+  return s.name ? s : null;
 }
 
-/** 01XXXXXXXXX (or +880…) as WhatsApp wants it: country code, digits only. */
-const waNumber = (phone: string) => {
-  const d = phone.replace(/\D/g, "");
-  return d.startsWith("880") ? d : d.startsWith("0") ? `88${d}` : d;
-};
 
 /** Call and WhatsApp buttons. `about` puts an order number into the WhatsApp message. */
 export function ContactShop({ shop, about, L, compact = false }: { shop: Shop | null; about?: string; L: L; compact?: boolean }) {

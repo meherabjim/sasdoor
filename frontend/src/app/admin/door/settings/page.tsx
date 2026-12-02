@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { Info } from "lucide-react";
 import { api, fmtNum, num } from "@/lib/erp";
 import { Button, Card, ErrorBox, Field, Input, Loading, PageHeader, useAction, useLoad } from "@/components/erp/ui";
@@ -40,7 +41,6 @@ export default function SettingsPage() {
     e.preventDefault();
     const body: Record<string, unknown> = {};
     GROUPS.flatMap((g) => g.fields).forEach(([k]) => (body[k] = Number(f[k])));
-    ["companyName", "companyPhone", "companyAddress"].forEach((k) => (body[k] = f[k] || (k === "companyName" ? "SAS DOOR" : null)));
     if (await run(() => api.put("/api/admin/settings", body))) reload();
   };
   // live example: single 7' x 3' with chowkath - the same sums as backend lib/estimateCalc.ts
@@ -75,12 +75,8 @@ export default function SettingsPage() {
             </div>
           </Card>
         ))}
-        <Card title="5. Company (shown on prints)">
-          <div className="grid gap-3">
-            <Field label="Name"><Input id="st-cn" value={f.companyName ?? ""} onChange={(e) => setF({ ...f, companyName: e.target.value })} /></Field>
-            <Field label="Phone"><Input id="st-cp" value={f.companyPhone ?? ""} onChange={(e) => setF({ ...f, companyPhone: e.target.value })} /></Field>
-            <Field label="Address"><Input id="st-ca" value={f.companyAddress ?? ""} onChange={(e) => setF({ ...f, companyAddress: e.target.value })} /></Field>
-          </div>
+        <Card title="5. Company">
+          <p className="text-sm text-[#7a6a5d]">The company name, phone, address and currency shown on prints and across the site are in <Link href="/admin/settings/company" className="font-semibold text-[#a0712a] underline underline-offset-2">Settings → Company</Link>.</p>
         </Card>
       </div>
     </form>

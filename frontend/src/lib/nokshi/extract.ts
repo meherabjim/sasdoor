@@ -67,6 +67,11 @@ export type ExtractOptions = {
    * read on the door, and a busy carving looks cleaner with none.
    */
   weight: number;
+  /**
+   * Keep the photo's own colours on the carving. Left unset, it is decided by the photo: a
+   * colourful one keeps them, a plain wooden door takes the door's carving colour.
+   */
+  colours?: boolean;
 };
 
 /**
@@ -81,8 +86,8 @@ export const DEFAULTS: ExtractOptions = {
   dropHandle: true, dropLines: true, symmetric: false, erase: [], weight: 1,
 };
 
-/** Longest side of the working image. Big enough for fine carving, small enough to stay instant. */
-const WORK = 900;
+/** Longest side of the working image. Big enough for fine carving, small enough to stay quick. */
+const WORK = 1200;
 
 // ---------------------------------------------------------------- 1. perspective
 
@@ -536,6 +541,86 @@ function trace(bin: Uint8Array, w: number, h: number, smooth: number, box: { x: 
   return sanitizeSvg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${box.x} ${box.y} ${box.w} ${box.h}">${kept.join("")}</svg>`);
 }
 
+// ---------------------------------------------------------------- the photo's own colours
+
+/**
+ * Is the carving coloured, or just shades of wood? Wood, varnish and gold all sit in the orange to
+ * brown hues (about 10 to 55 degrees), so those do not count: only a real colour outside them, on a
+ * fair share of the carving, makes a photo colourful.
+ */
+function isColourful(img: ImageData, bin: Uint8Array) {
+  const D = img.data;
+  let ink = 0, vivid = 0;
+  for (let i = 0; i < bin.length; i++) {
+    if (!bin[i]) continue;
+    ink++;
+    const r = D[i * 4], g = D[i * 4 + 1], b = D[i * 4 + 2];
+    const max = Math.max(r, g, b), min = Math.min(r, g, b), c = max - min;
+    if (c <= 45) continue;
+    const hue = (max === r ? ((g - b) / c + 6) % 6 : max === g ? (b - r) / c + 2 : (r - g) / c + 4) * 60;
+    if (hue < 10 || hue > 55) vivid++;
+  }
+  return ink > 0 && vivid / ink > 0.06;
+}
+
+/**
+ * The carving in the photo's own colours: the same shapes as the one-colour carving, filled
+ * with what the photo shows there. The colours are smoothed first (each pixel takes the average
+ * of its carved neighbours, so grain and JPEG noise do not break a colour into specks), then
+ * gathered into a handful of colours and traced one colour at a time.
+ */
+function traceColours(img: ImageData, bin: Uint8Array, w: number, h: number, smooth: number, box: { x: number; y: number; w: number; h: number }) {
+  const S = img.data;
+  const R = 2, W1 = w + 1;
+  const sums = [0, 1, 2, 3].map(() => new Float64Array(W1 * (h + 1)));
+  for (let y = 0; y < h; y++) {
+    const row = [0, 0, 0, 0];
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x, on = bin[i] ? 1 : 0;
+      row[0] += on * S[i * 4]; row[1] += on * S[i * 4 + 1]; row[2] += on * S[i * 4 + 2]; row[3] += on;
+      for (let c = 0; c < 4; c++) sums[c][(y + 1) * W1 + x + 1] = sums[c][y * W1 + x + 1] + row[c];
+    }
+  }
+  const area = (c: number, x0: number, y0: number, x1: number, y1: number) => sums[c][y1 * W1 + x1] - sums[c][y0 * W1 + x1] - sums[c][y1 * W1 + x0] + sums[c][y0 * W1 + x0];
+  const out = new ImageData(w, h);
+  const D = out.data;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (!bin[i]) { D[i * 4 + 3] = 0; continue; }
+      const x0 = Math.max(0, x - R), y0 = Math.max(0, y - R), x1 = Math.min(w, x + R + 1), y1 = Math.min(h, y + R + 1);
+      const n = area(3, x0, y0, x1, y1) || 1;
+      D[i * 4] = area(0, x0, y0, x1, y1) / n; D[i * 4 + 1] = area(1, x0, y0, x1, y1) / n; D[i * 4 + 2] = area(2, x0, y0, x1, y1) / n; D[i * 4 + 3] = 255;
+    }
+  }
+  const raw: string = ImageTracer.imagedataToSVG(out, {
+    numberofcolors: 10, colorsampling: 2, colorquantcycles: 4, mincolorratio: 0.004,
+    ltres: 1, qtres: 0.4 + smooth * 1.6, pathomit: 8, rightangleenhance: false,
+    strokewidth: 0, linefilter: true, blurradius: 0, scale: 1,
+  });
+  const kept: string[] = [];
+  const weight = new Map<string, number>();
+  const hex = (v: string) => Math.max(0, Math.min(255, Math.round(+v))).toString(16).padStart(2, "0");
+  for (const m of raw.matchAll(/<path[^>]*\/?>/g)) {
+    const tag = m[0];
+    const rgb = /fill\s*=\s*"rgb\((\d+),(\d+),(\d+)\)"/i.exec(tag);
+    const op = Number(/opacity\s*=\s*"([\d.]+)"/i.exec(tag)?.[1] ?? 1);
+    const d = /\sd\s*=\s*"([^"]*)"/i.exec(tag)?.[1];
+    // the uncarved part of the picture was made see-through: its layer is not carving
+    if (!rgb || op < 0.5 || !d || d.length < 12) continue;
+    // near-white is the paper the design was printed on: the door's wood shows there instead
+    if (Math.min(+rgb[1], +rgb[2], +rgb[3]) >= 225) continue;
+    const colour = "#" + hex(rgb[1]) + hex(rgb[2]) + hex(rgb[3]);
+    kept.push(`<path d="${d}" fill="${colour}"/>`);
+    weight.set(colour, (weight.get(colour) ?? 0) + d.length);
+  }
+  if (!kept.length) return { svg: "", colours: [] as string[] };
+  return {
+    svg: sanitizeSvg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${box.x} ${box.y} ${box.w} ${box.h}">${kept.join("")}</svg>`),
+    colours: [...weight.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([c]) => c),
+  };
+}
+
 // ---------------------------------------------------------------- relief mask (photo mode)
 
 /**
@@ -779,7 +864,11 @@ function carvingMask(g: Float32Array, w: number, h: number, opts: ExtractOptions
  * the leaf the carver's chisel has to cover. Together with `paths` it is what the website
  * estimates a never-priced carving from (backend lib/carvingEstimate.ts).
  */
-export type ExtractResult = { svg: string; preview: ImageData; paths: number; coverage: number; density: number };
+export type ExtractResult = {
+  svg: string; preview: ImageData; paths: number; coverage: number; density: number;
+  /** The same carving in the photo's own colours ("" when not asked for), its main colours, and whether the photo is colourful. */
+  colourSvg: string; colours: string[]; colourful: boolean;
+};
 
 /**
  * Run the whole thing. `corners` are in the coordinates of `source`; pass the four
@@ -835,11 +924,13 @@ export function extractDesign(source: ImageData, corners: Pt[], opts: ExtractOpt
   for (let i = 0; i < bin.length; i++) ink += bin[i];
   // measured inside the carving's own box, so loose corners do not dilute it
   const density = box.empty ? 0 : ink / Math.max(1, box.w * box.h);
-  return { svg, preview, paths, coverage, density };
+  const colourful = !box.empty && isColourful(flatImg, bin);
+  const coloured = !box.empty && (opts.colours ?? colourful) ? traceColours(flatImg, bin, w, h, opts.smooth, box) : { svg: "", colours: [] };
+  return { svg, preview, paths, coverage, density, colourSvg: coloured.svg, colours: coloured.colours, colourful };
 }
 
 /** Read a File into ImageData, downscaled so the pipeline stays quick. */
-export async function fileToImageData(file: File, max = 1400): Promise<ImageData> {
+export async function fileToImageData(file: File, max = 2000): Promise<ImageData> {
   const url = URL.createObjectURL(file);
   try {
     const img = await new Promise<HTMLImageElement>((res, rej) => {

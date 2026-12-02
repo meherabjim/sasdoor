@@ -1,12 +1,14 @@
 import type { Metadata } from "next";
+import { getShopServer } from "@/lib/shopServer";
 
-export const metadata: Metadata = {
-  title: "Terms of Service — SAS DOOR",
-  description: "The terms that apply when you order a door from SAS DOOR.",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const { name } = await getShopServer();
+  return { title: "Terms of Service", description: `The terms that apply when you order a door from ${name}.` };
+}
 
 /** Same story as the privacy page: the footer linked here and nothing existed. */
-export default function TermsPage() {
+export default async function TermsPage() {
+  const { name } = await getShopServer();
   return (
     <main className="mx-auto max-w-3xl px-6 py-16">
       <h1 className="text-3xl font-semibold text-[#1f1712]">Terms of Service</h1>

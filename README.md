@@ -23,6 +23,7 @@ shop prices it, follows the work, and keeps its wood stock and suppliers in orde
   - A PDF copy of the order
   - Unread-update counts
   - Call / WhatsApp the shop
+  - Pay online (ShurjoPay, PayPal, Reasonable Pay) from the header, from My Orders, or right after placing an order. The shop picks which gateways run in which countries.
 - Bilingual (English / বাংলা), Book-a-visit, and an editable site content.
 
 ### ERP (for the shop)
@@ -79,6 +80,30 @@ On Windows, `backend/START-BACKEND.bat` and `frontend/START-SAS-DOOR.bat` do the
 **Updating an existing install:** keep your old `backend/.env` and `backend/uploads/`. Then run
 `npx prisma migrate deploy` and `npm run dev`. Migrations only ever add; they never drop data.
 
+## 🏷️ Make it your company's
+
+Nothing in the site names a company by itself. After the first sign-in, every admin page shows
+**"Welcome! Set up your company first"** until the owner has done this once:
+
+| Where in the admin | What you set |
+|---|---|
+| **Settings → Company** | Company name, phone, email, address, **currency** (any: ৳, $, €, ₹, AED…) and the website language new visitors see. The name and address appear on every page, invoice, customer message, SMS and payment page. |
+| **Settings → Country & Time** | The shop's country (picks the time zone) and the local phone format. Every date and daily report follows it. |
+| **Settings → Payment Gateways** | Which gateways customers see, in which countries, in what order, with your own keys. |
+| **Website Management → Website Content** | Logo, photos and every line of the website's text, in both languages. |
+| **Price Settings** and **Supplier Management** | Your wood rules and prices. The seed fills in sample prices to start from; replace them with yours. |
+
+Set the currency **before** entering prices: amounts are stored as numbers, so changing the
+currency later relabels them without converting them.
+
+Phone numbers from any country are accepted (`+1 415 555 0100`, `07700 900123`, `01712345678`).
+A local number without `+` is read in the shop's country, for example for WhatsApp links.
+
+**Not yet built (honest list):**
+- Customer "Forgot password" is still a demo screen. Until it is connected to email or SMS, the
+  admin resets a customer's password from **Users**.
+- The website speaks English and বাংলা. Another language needs a new `messages/xx.json` and code changes.
+
 ## ☁️ Deploy
 
 - **API + database:** Render → New → Blueprint → this repo. It uses `render.yaml`, and the JWT secret is generated for you. Fill in the admin login, `PUBLIC_URL` and `CORS_ORIGINS` on the dashboard.
@@ -102,5 +127,7 @@ On Windows, `backend/START-BACKEND.bat` and `frontend/START-SAS-DOOR.bat` do the
 3. ব্রাউজারে `http://localhost:3000` খুলুন।
 
 **আপডেটের পর:** পুরনো `.env` আর `uploads/` রেখে দিন। তারপর `npx prisma migrate deploy` চালান। কোনো ডেটা মুছবে না।
+
+**নিজের কোম্পানির করে নিতে:** অ্যাডমিনে **Settings → Company**-তে নাম, ফোন, ইমেইল, ঠিকানা, কারেন্সি আর ভাষা দিন। পুরো সাইট, ইনভয়েস, মেসেজ আর পেমেন্ট পেজ সেটাই দেখাবে। তারপর **Country & Time**, **Payment Gateways** আর **Website Content** (লোগো, ছবি, লেখা) ঠিক করুন। দাম বসানোর **আগে** কারেন্সি ঠিক করুন।
 
 **বিস্তারিত পরিবর্তন:** `backend/CHANGES.md` আর `frontend/CHANGES.md`।

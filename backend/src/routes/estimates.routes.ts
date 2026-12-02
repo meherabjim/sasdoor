@@ -2,7 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { prisma, Tx } from "../config/prisma";
-import { bad, HttpError, idParam, ok, parse, zBool, zMoney } from "../lib/http";
+import { bad, HttpError, idParam, ok, parse, zBool, zMoney, zPhone } from "../lib/http";
 import { n, r2 } from "../lib/money";
 import { calculateEstimate } from "../lib/estimateCalc";
 import { estimateCarving } from "../lib/carvingEstimate";
@@ -12,6 +12,10 @@ import { consumeForEstimate, returnForEstimate, stockAvailable } from "../lib/st
 import { assignWork, releaseWork } from "../lib/assignWork";
 import { Message, MSG, notify, sendSms } from "../lib/notify";
 import { getSettings } from "./settings.routes";
+import { confirmPaidQuote, reachShopIfPaid } from "../lib/confirmOrder";
+import { ADMIN_OFF, adminMayHandle, paymentFirstOn } from "../lib/payAccounts";
+import { paidEnoughToPlace } from "../lib/payRule";
+import { formatMoney } from "../lib/money";
 
 export const doorInput = z.object({
   doorType: z.enum(["SINGLE", "DOUBLE"]),
@@ -22,6 +26,8 @@ export const doorInput = z.object({
   doorColorId: z.coerce.number().int().positive().nullish(),
   designId: z.coerce.number().int().positive().nullish(),
   designColorId: z.coerce.number().int().positive().nullish(),
+  /** This order's wastage, when the shop sets one; otherwise Settings' default. Never taken from the public site. */
+  wastagePercent: z.coerce.number().min(0).max(100).optional(),
 });
 type DoorInput = z.infer<typeof doorInput>;
 
@@ -65,7 +71,7 @@ export async function withCustomCarving(db: Tx, calc: Awaited<ReturnType<typeof 
 
 /** Load everything needed and calculate (used by quote, create, website order) */
 export async function quote(db: Tx, i: DoorInput) {
-  const [settings, stock, doorColor, design, designColor, labour] = await Promise.all([
+  const [shop, stock, doorColor, design, designColor, labour] = await Promise.all([
     getSettings(db),
     db.woodStock.findUnique({ where: { id: i.woodStockId }, include: { woodType: true, batches: { where: { status: { not: "DONE" } } } } }),
     i.doorColorId ? db.color.findFirst({ where: { id: i.doorColorId, type: "DOOR", active: true } }) : null,
@@ -74,6 +80,7 @@ export async function quote(db: Tx, i: DoorInput) {
     db.labourRate.findMany({ where: { active: true }, orderBy: { sortOrder: "asc" } }),
   ]);
   if (!stock || !stock.woodType.active) throw bad("Wood not found");
+  const settings = i.wastagePercent === undefined ? shop : { ...shop, wastagePercent: i.wastagePercent as unknown as typeof shop.wastagePercent };
   if (i.doorColorId && !doorColor) throw bad("Door color not found");
   if (i.designId && !design) throw bad("Carving not found");
   if (design && i.doorType === "DOUBLE" && !design.allowDouble) throw bad("This carving is not available for double doors");
@@ -81,7 +88,7 @@ export async function quote(db: Tx, i: DoorInput) {
   const woodName = `${stock.woodType.nameEn} (${stock.source === "LOCAL" ? "Local" : "Foreign"})`;
   const calc = calculateEstimate(i, { settings, wood: { name: woodName, activeCostPerCft: stock.activeCostPerCft, sellingPricePerCft: stock.sellingPricePerCft }, doorColor, design, designColor, labour });
   const available = stockAvailable(stock.batches);
-  return { calc, stock, woodName, doorColor, design, designColor, available, enoughStock: available >= calc.totalCft };
+  return { calc, stock, woodName, doorColor, design, designColor, available, enoughStock: available >= calc.totalCft, wastage: r2(n(settings.wastagePercent)) };
 }
 
 /**
@@ -103,7 +110,7 @@ async function nextNo(tx: Tx, attempt = 0) {
 }
 
 /** Create estimate with locked lines; shared by admin and website order */
-export async function createEstimate(i: DoorInput & { customer: { name: string; phone: string; address?: string | null }; note?: string | null; discount?: number; advance?: number; advanceMethod?: string; source: "ADMIN" | "WEBSITE"; userId?: number; custom?: CustomCarving | null;
+export async function createEstimate(i: DoorInput & { customer: { name: string; phone: string; address?: string | null }; note?: string | null; discount?: number; advance?: number; advanceMethod?: string; advanceRef?: string | null; source: "ADMIN" | "WEBSITE"; userId?: number; custom?: CustomCarving | null;
   /** The owner made this themselves, so there is nobody to wait for a price from. */
   skipReview?: boolean;
   /** The saved photo the custom carving was traced from (see lib/customerPhoto.ts). */
@@ -152,13 +159,13 @@ async function makeEstimate(i: Parameters<typeof createEstimate>[0], attempt: nu
         doorColorId: q.doorColor?.id, doorColorName: q.doorColor?.nameEn, doorColorCode: q.doorColor?.colorCode,
         designId: q.design?.id, designKey: q.design?.key, designName: q.design?.nameEn, designSvgUrl: q.design?.svgUrl ?? null,
         designColorId: q.design ? q.designColor?.id : null, designColorName: q.design ? q.designColor?.nameEn : null, designColorCode: q.design ? q.designColor?.colorCode : null,
-        doorCft: q.calc.doorCft, frameCft: q.calc.frameCft, totalCft: q.calc.totalCft,
+        doorCft: q.calc.doorCft, frameCft: q.calc.frameCft, totalCft: q.calc.totalCft, wastagePercent: q.wastage,
         totalCost: q.calc.totalCost, totalSell: q.calc.totalSell, discount, grandTotal, paidAmount: advance, note: i.note,
         customDesignSvg: customSvg, customDesignName: customName, needsQuote,
         // the photo only belongs here when the carving it came with was kept
         customDesignSourceUrl: customSvg ? i.customDesignSourceUrl ?? null : null,
         lines: { create: q.calc.lines.map((l, idx) => ({ ...l, sortOrder: idx })) },
-        ...(advance > 0 ? { payments: { create: { amount: advance, method: (i.advanceMethod ?? "CASH") as "CASH", note: "Advance" } } } : {}),
+        ...(advance > 0 ? { payments: { create: { amount: advance, method: (i.advanceMethod ?? "CASH") as "CASH", note: i.advanceRef ? `Advance: ${i.advanceRef}` : "Advance", gatewayRef: i.advanceRef ? i.advanceRef.toUpperCase().slice(0, 60) : null } } } : {}),
       },
       include: { lines: true, customer: true, payments: true },
     });
@@ -175,13 +182,28 @@ r.post("/quote", async (req, res) => {
 });
 
 const createBody = doorInput.extend({
-  customer: z.object({ name: z.string().trim().min(2), phone: z.string().trim().regex(/^01\d{9}$/, "phone 01XXXXXXXXX"), address: z.string().trim().nullish() }),
+  customer: z.object({ name: z.string().trim().min(2), phone: zPhone, address: z.string().trim().nullish() }),
   note: z.string().trim().nullish(), discount: zMoney.default(0), advance: zMoney.default(0),
   advanceMethod: z.enum(["CASH", "BANK", "BKASH", "NAGAD", "OTHER"]).default("CASH"),
+  /** the bKash / bank transaction ID or a note, for an advance not paid in cash */
+  advanceRef: z.string().trim().max(60).nullish(),
+  /** saved as an order (not only an estimate): with Admin permission off it waits for its payment like a customer's */
+  asOrder: zBool.default(false),
 });
 r.post("/", async (req, res) => {
   const b = parse(createBody, req.body);
-  res.status(201).json(ok(await createEstimate({ ...b, source: "ADMIN", userId: req.user?.id }), "Estimate saved"));
+  // an advance taken at the counter is money handled by hand
+  if (b.advance > 0 && !(await adminMayHandle())) throw new HttpError(403, ADMIN_OFF);
+  const { asOrder, ...input } = b;
+  const e = await createEstimate({ ...input, source: "ADMIN", userId: req.user?.id });
+  // Admin permission off: the shop's own order follows the same rule as a customer's. It waits as
+  // "Awaiting payment" until it is paid online as the rule asks, then it can be confirmed.
+  // With Admin permission on and nothing taken yet it waits too: no order without money.
+  if (asOrder && !(input.advance > 0) && ((await adminMayHandle()) || (await paymentFirstOn()))) {
+    await prisma.estimate.update({ where: { id: e.id }, data: { payFirst: true } });
+    return res.status(201).json(ok({ ...e, payFirst: true }, "Saved. Take the payment to place the order."));
+  }
+  res.status(201).json(ok(e, "Estimate saved"));
 });
 
 r.get("/", async (req, res) => {
@@ -222,7 +244,8 @@ r.get("/", async (req, res) => {
    */
   const and: Prisma.EstimateWhereInput[] = [];
   if (scope === "orders" && !req.query.status) {
-    and.push({ OR: [{ status: { in: [...ORDERED] } }, { ...STRAIGHT_FROM_SITE }] });
+    // (and the shop's own order still waiting for its online payment: the shop made it, the shop takes the payment)
+    and.push({ OR: [{ status: { in: [...ORDERED] } }, { ...STRAIGHT_FROM_SITE }, { source: "ADMIN", payFirst: true, status: "NEW" }] });
   }
   // A customer's own carving still waiting on a price (or on their yes to it) is a Request,
   // never an Order - also when a status is asked for by name. Without this, "Orders, NEW"
@@ -236,6 +259,10 @@ r.get("/", async (req, res) => {
     if (!req.query.status) where.status = { in: ["NEW", "QUOTED"] };
   }
   if (q) and.push({ OR: [{ estimateNo: { contains: q, mode: "insensitive" } }, { customer: { name: { contains: q, mode: "insensitive" } } }, { customer: { phone: { contains: q } } }] });
+  // An order still waiting for its online payment is not the shop's yet. A priced request the
+  // customer said yes to but has not paid stays in Customer Requests, so the shop can see where it is.
+  // (the shop's own order waiting for its online payment is shown, marked: the shop made it and takes the payment)
+  if (scope !== "requests") and.push({ OR: [{ payFirst: false }, { source: "ADMIN" }] });
   if (and.length) where.AND = and;
   if (req.query.from || req.query.to) where.createdAt = { ...(req.query.from ? { gte: new Date(String(req.query.from)) } : {}), ...(req.query.to ? { lte: new Date(String(req.query.to)) } : {}) };
   const list = await prisma.estimate.findMany({
@@ -269,7 +296,7 @@ r.get("/:id", async (req, res) => {
     include: {
       customer: true,
       lines: { orderBy: { sortOrder: "asc" }, include: { worker: { select: { id: true, name: true } } } },
-      payments: { orderBy: { paidAt: "asc" } }, usages: { include: { batch: true } },
+      payments: { where: { OR: [{ gatewayStatus: null }, { gatewayStatus: { in: ["PAID", "REVIEW"] } }] }, orderBy: { paidAt: "asc" } }, usages: { include: { batch: true } },
     },
   });
   /**
@@ -282,8 +309,11 @@ r.get("/:id", async (req, res) => {
   }
   const woodOriginalCost = e.usages.filter((u) => !u.returned).reduce((s, u) => s + n(u.cft) * n(u.originalCost), 0);
   const steps = e.lines.filter(isWork).map(stepOf);
+  // A carving the shop uploaded while taking this order belongs to this order, like a customer's own.
+  const own = e.designId ? await prisma.doorDesign.findUnique({ where: { id: e.designId }, select: { id: true, nameEn: true, origin: true, visibility: true, sourceUrl: true } }) : null;
   res.json(ok({
-    ...e, due: r2(n(e.grandTotal) - n(e.paidAmount)), profit: r2(n(e.grandTotal) - n(e.totalCost)), woodOriginalCost: r2(woodOriginalCost),
+    ...e, orderCarving: own?.origin === "UPLOADED" && own.visibility === "PRIVATE" ? { id: own.id, name: own.nameEn, sourceUrl: own.sourceUrl } : null,
+    due: r2(n(e.grandTotal) - n(e.paidAmount)), profit: r2(n(e.grandTotal) - n(e.totalCost)), woodOriginalCost: r2(woodOriginalCost),
     steps,
     work: {
       total: steps.length, done: steps.filter((s) => s.state === "DONE").length,
@@ -317,6 +347,7 @@ r.put("/:id", async (req, res) => {
       where: { id },
       data: {
         doorType: b.doorType, heightFt: b.heightFt, widthFt: b.widthFt, thicknessInch: q.calc.thicknessInch, withFrame: b.withFrame, withFitting: b.withFitting, withDelivery: b.withDelivery,
+        wastagePercent: q.wastage,
         woodStockId: q.stock.id, woodName: q.woodName,
         doorColorId: q.doorColor?.id ?? null, doorColorName: q.doorColor?.nameEn ?? null, doorColorCode: q.doorColor?.colorCode ?? null,
         designId: q.design?.id ?? null, designKey: q.design?.key ?? null, designName: q.design?.nameEn ?? null, designSvgUrl: q.design?.svgUrl ?? null,
@@ -334,7 +365,7 @@ r.put("/:id", async (req, res) => {
 r.patch("/:id/info", async (req, res) => {
   const id = idParam(req);
   const b = parse(z.object({
-    customer: z.object({ name: z.string().trim().min(2), phone: z.string().trim().regex(/^01\d{9}$/, "phone 01XXXXXXXXX"), address: z.string().trim().nullish() }).optional(),
+    customer: z.object({ name: z.string().trim().min(2), phone: zPhone, address: z.string().trim().nullish() }).optional(),
     note: z.string().trim().nullish(), discount: zMoney.optional(),
   }), req.body);
   const data = await prisma.$transaction(async (tx) => {
@@ -414,8 +445,20 @@ r.patch("/:id/status", async (req, res) => {
        * shop confirms it for them, which is this same call, one step later.
        */
       if (e.needsQuote) throw bad("Send the customer a price for their carving first — Review & price. It becomes an order once they accept it.");
+      // A website order the customer has not paid for as the rule asks: only the admin's own say-so
+      // (Admin permission) can make it an order while customers are paying online.
+      // (cash on delivery is paid at the door, so it is confirmed unpaid)
+      if (!e.cashOnDelivery) {
+        const s = await getSettings(tx);
+        // Admin permission on: any amount, but some money. Off: what the rule asks, whenever there is a way to pay online.
+        if (s.manualPayments) {
+          if (n(e.paidAmount) <= 0) throw new HttpError(403, `${e.estimateNo} has no payment yet. Add a payment first, then it can become an order.`);
+        } else if ((await tx.paymentGateway.count({ where: { enabled: true } })) > 0 && !paidEnoughToPlace({ ...e, payFirst: true }, s)) {
+          throw new HttpError(403, `${e.estimateNo} has not been paid as your payment rule asks. Take the payment online first.`);
+        }
+      }
       await consumeForEstimate(tx, id, e.woodStockId, n(e.totalCft));
-      await tx.estimate.update({ where: { id }, data: { confirmedAt: new Date(), confirmedBy: "SHOP" } });
+      await tx.estimate.update({ where: { id }, data: { confirmedAt: new Date(), confirmedBy: "SHOP", payFirst: false } });
       // The jobs go out with the order, so a confirmed door is never sitting unassigned.
       await assignWork(tx, id);
       // A website customer did not press anything themselves, so the message says the shop
@@ -472,6 +515,8 @@ r.post("/:id/quote", async (req, res) => {
     note: z.string().trim().max(1000).nullish(),
     /** Tick to put this carving into the gallery, so the next customer can be shown it. */
     keepInGallery: zBool.default(false),
+    /** The wastage for this door, when the shop changes it while pricing the request. */
+    wastagePercent: z.coerce.number().min(0).max(100).optional(),
   }), req.body);
 
   const data = await prisma.$transaction(async (tx) => {
@@ -487,8 +532,17 @@ r.post("/:id/quote", async (req, res) => {
     const rest = e.lines.filter((l) => !l.name.endsWith("(estimate)") && !carvingNames.has(l.name));
     // workers/days come across untouched: re-pricing the carving must not wipe the plan
     // (or the man already on the job) off door making, polish and the frame.
-    const keep = rest.map((l, idx) => ({ type: l.type, name: l.name, quantity: l.quantity, unitCost: l.unitCost, unitSell: l.unitSell, cost: l.cost, sell: l.sell, sortOrder: idx,
+    let keep = rest.map((l, idx) => ({ type: l.type, name: l.name, quantity: l.quantity, unitCost: l.unitCost, unitSell: l.unitSell, cost: l.cost, sell: l.sell, sortOrder: idx,
       workers: l.workers, days: l.days, workerId: l.workerId, startedAt: l.startedAt, doneAt: l.doneAt }));
+    // A new wastage changes how much wood the door takes, at the wood's price already on the sheet.
+    let totalCft = n(e.totalCft);
+    if (b.wastagePercent !== undefined) {
+      totalCft = r2((n(e.doorCft) + n(e.frameCft)) * (1 + b.wastagePercent / 100));
+      keep = keep.map((l) => (l.type !== "WOOD" ? l : {
+        ...l, name: l.name.replace(/\([\d.]+ CFT\)/, `(${totalCft} CFT)`), quantity: totalCft as never,
+        cost: r2(totalCft * n(l.unitCost)) as never, sell: r2(totalCft * n(l.unitSell)) as never,
+      }));
+    }
     const priced = [
       { type: "DESIGN" as const, name: `Carving: ${name}`, quantity: 1, unitCost: 0, unitSell: r2(b.carving), cost: 0, sell: r2(b.carving), sortOrder: keep.length },
       ...(b.labour > 0 || b.workers || b.days
@@ -517,14 +571,16 @@ r.post("/:id/quote", async (req, res) => {
       where: { id },
       data: {
         status: "QUOTED", quotedAt: new Date(), needsQuote: false,
-        totalSell, grandTotal,
+        totalSell, grandTotal, totalCft,
+        totalCost: r2([...keep, ...priced].reduce((a, l) => a + Number(l.cost), 0)),
+        ...(b.wastagePercent !== undefined ? { wastagePercent: b.wastagePercent } : {}),
         note: b.note ? [e.note, b.note].filter(Boolean).join("\n") : e.note,
         lines: { create: [...keep, ...priced] },
       },
       include: { lines: { orderBy: { sortOrder: "asc" } }, customer: true },
     });
     // The whole point of the screen: the customer is told, on their page and by text.
-    await say(tx, pending, e.customerId, id, MSG.quoted(e.estimateNo, `৳${Math.round(grandTotal).toLocaleString("en-IN")}`));
+    await say(tx, pending, e.customerId, id, MSG.quoted(e.estimateNo, formatMoney(grandTotal, (await getSettings(tx)).currency)));
     return up;
   });
   await flush(pending);
@@ -601,14 +657,21 @@ r.patch("/lines/:id", async (req, res) => {
 r.post("/:id/payments", async (req, res) => {
   const id = idParam(req);
   const b = parse(z.object({ amount: zMoney.positive("amount is required"), method: z.enum(["CASH", "BANK", "BKASH", "NAGAD", "OTHER"]).default("CASH"), paidAt: z.coerce.date().optional(), note: z.string().trim().nullish() }), req.body);
+  const cod = (await prisma.estimate.findUnique({ where: { id }, select: { cashOnDelivery: true } }))?.cashOnDelivery;
+  if (!cod && !(await adminMayHandle())) throw new HttpError(403, ADMIN_OFF);
+  let accepted = 0;
   const data = await prisma.$transaction(async (tx) => {
     const e = await tx.estimate.findUniqueOrThrow({ where: { id } });
     if (e.status === "CANCELLED") throw bad("Cannot add payment to a cancelled estimate");
     const paid = r2(n(e.paidAmount) + b.amount);
-    if (paid > n(e.grandTotal)) throw new HttpError(400, `Only ${r2(n(e.grandTotal) - n(e.paidAmount))} taka is due, cannot take more`);
+    if (paid > n(e.grandTotal)) throw new HttpError(400, `Only ${r2(n(e.grandTotal) - n(e.paidAmount))} is due, cannot take more`);
     await tx.estimatePayment.create({ data: { ...b, estimateId: id } });
-    return tx.estimate.update({ where: { id }, data: { paidAmount: paid } });
+    const up = await tx.estimate.update({ where: { id }, data: { paidAmount: paid } });
+    // the same rule as an online payment: enough paid, and a waiting order reaches the shop
+    accepted = await reachShopIfPaid(tx, up);
+    return up;
   });
+  await confirmPaidQuote(accepted);
   res.status(201).json(ok({ ...data, due: r2(n(data.grandTotal) - n(data.paidAmount)) }, "Payment added"));
 });
 
@@ -643,6 +706,8 @@ r.delete("/payments/:id", async (req, res) => {
   const id = idParam(req);
   await prisma.$transaction(async (tx) => {
     const p = await tx.estimatePayment.delete({ where: { id } });
+    // only money that was counted comes back off; a pending, failed or under-review attempt never was
+    if (p.gatewayStatus !== null && p.gatewayStatus !== "PAID") return;
     const e = await tx.estimate.findUniqueOrThrow({ where: { id: p.estimateId } });
     await tx.estimate.update({ where: { id: e.id }, data: { paidAmount: r2(n(e.paidAmount) - n(p.amount)) } });
   });

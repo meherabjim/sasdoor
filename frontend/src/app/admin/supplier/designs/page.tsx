@@ -36,21 +36,21 @@ export default function DesignsPage() {
 
   return (
     <>
-    <PriceList title="Design Price" sub="Carving price and carving labour (Single / Double). Carvings traced from a photo sit here too, and behave the same."
-      path="/api/admin/designs" withLabour withCrew canDelete reloadKey={listKey}
+    <PriceList title="Design Price" sub="Your carving gallery: price and carving labour (Single / Double). A carving made for one order stays with that order; open the order to add it here."
+      path="/api/admin/designs" listPath="/api/admin/designs?visibility=LIBRARY" withLabour withCrew canDelete reloadKey={listKey}
       extraActions={
         <Button variant="ghost" onClick={() => setPhoto(true)}>
-          <ImagePlus className="h-4 w-4" />From a photo
+          <ImagePlus className="h-4 w-4" />Upload design
         </Button>
       }
       formExtra={(row, close) => (row.id ? null : (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-[#e0d6ca] bg-[#faf7f3] px-3 py-2.5">
           <p className="text-xs text-[#7a6a5d]">
-            Have a photo of the carving instead? Trace it from the picture — it lands in this
+            Have a design file or photo instead? Upload AI, PDF, SVG or a picture — it lands in this
             same list and works exactly like the built-in ones.
           </p>
           <Button type="button" size="sm" variant="ghost" onClick={() => { close(); setPhoto(true); }}>
-            <ImagePlus className="h-3.5 w-3.5" />From a photo
+            <ImagePlus className="h-3.5 w-3.5" />Upload design
           </Button>
         </div>
       ))}

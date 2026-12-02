@@ -329,13 +329,23 @@ const BUILD={royal,classic,medallion,vine,twin,lotus,shapla,peacock,tree,kalka,p
  * unchanged. That is the whole reason the picture is vectorised in the first place.
  * `fit` is optional: { scale, dx, dy } from the preview sliders, all relative.
  */
-function uploadedLeaf(svgText,w,h,fit){
+let halfSeq=0;
+function uploadedLeaf(svgText,w,h,fitIn,handle,rightLeaf,doorType){
   if(!svgText) return null;
   const open=/<svg[^>]*>/i.exec(svgText);
   if(!open) return null;
   const tag=open[0];
-  const inner=svgText.slice(open.index+tag.length).replace(/<\/svg\s*>\s*$/i,"");
+  let inner=svgText.slice(open.index+tag.length).replace(/<\/svg\s*>\s*$/i,"");
   if(!inner.trim()) return null;
+
+  // Size and position saved inside the drawing (see placement.ts).
+  const cls=(/\bclass\s*=\s*"([^"]*)"/i.exec(tag)||[])[1]||"";
+  const token=(k)=>{const m=new RegExp("(?:^|\\s)nk-"+k+"(-?[\\d.]+)(?:\\s|$)").exec(cls);return m&&isFinite(+m[1])?+m[1]:null;};
+  const placed=/(?:^|\s)nk-auto(?:\s|$)/.test(cls);
+  const same=/(?:^|\s)nk-same(?:\s|$)/.test(cls);
+  const fill=/(?:^|\s)nk-fill(?:\s|$)/.test(cls);
+  const pair=/(?:^|\s)nk-double(?:\s|$)/.test(cls);
+  const fit=fitIn||(placed?{scale:token("s")??1,dx:token("x")??0,dy:token("y")??0}:null);
 
   // The traced carving keeps the coordinates it had inside the photo, and its viewBox
   // crops down to the ink: "400 100 200 300" means the drawing starts 400 across and
@@ -354,10 +364,45 @@ function uploadedLeaf(svgText,w,h,fit){
     vw=wq?+wq[1]:0; vh=hq?+hq[1]:0; vx=0; vy=0;
   }
   if(!(vw>0)||!(vh>0)) return null;
+  // A design of a pair of doors: each leaf takes its own half, cut down the middle. A single door
+  // takes the left half. A thumbnail shows the whole pair.
+  let half=null;
+  if(pair&&doorType!=="THUMB") half=doorType==="DOUBLE"&&rightLeaf?"right":"left";
+  if(half){
+    const hw=vw/2, hx=half==="left"?vx:vx+hw, cid="nkh"+(halfSeq++);
+    inner=`<clipPath id="${cid}"><rect x="${f(hx)}" y="${f(vy)}" width="${f(hw)}" height="${f(vh)}"/></clipPath><g clip-path="url(#${cid})">${inner}</g>`;
+    vx=hx; vw=hw;
+  }
 
   const m=w*0.09;                                  // same margin the built-ins leave
-  const base=Math.min((w-2*m)/vw,(h-2*m)/vh);
+  let base=Math.min((w-2*m)/vw,(h-2*m)/vh);
   if(!(base>0)) return null;
+  // Fit to the door: the drawing takes the leaf's own shape inside the margin, so a photo of a
+  // whole door lands right on any door size, however the photo was framed.
+  if(fill){
+    const want=fit&&fit.scale>0?fit.scale:1;
+    const s=Math.max(0.1,Math.min(want,w/(w-2*m)));
+    const kx=(w-2*m)/vw*s, ky=(h-2*m)/vh*s;
+    const dx=fit&&isFinite(fit.dx)?fit.dx:0, dy=fit&&isFinite(fit.dy)?fit.dy:0;
+    const x=clamp((w-vw*kx)/2+dx*w,Math.min(0,w-vw*kx),Math.max(0,w-vw*kx));
+    const y=clamp((h-vh*ky)/2+dy*h,Math.min(0,h-vh*ky),Math.max(0,h-vh*ky));
+    const shift=(vx||vy)?` translate(${f(-vx)} ${f(-vy)})`:"";
+    const body=(same||half==="right")&&rightLeaf?`<g transform="translate(${f(2*vx+vw)} 0) scale(-1 1)">${inner}</g>`:inner;
+    return {main:`<g transform="translate(${f(x)} ${f(y)}) scale(${+kx.toPrecision(8)} ${+ky.toPrecision(8)})${shift}">${body}</g>`,det:"",box:{x,y,w:vw*kx,h:vh*ky}};
+  }
+  // A new upload keeps clear of the handle: whichever is bigger, sitting above it or narrowed
+  // beside it. A carving that fills the door's height is a full panel and stays full size.
+  let topY=null;
+  if(placed&&handle&&vh*base<h*.72){
+    const gap=Math.max(3,w*.02), hy=h*.52, hTop=hy-14-gap, hBot=hy+14+gap, hLeft=w-w*.09-22-gap;
+    if((w+vw*base)/2>hLeft&&(h-vh*base)/2<hBot&&(h+vh*base)/2>hTop){
+      const mx=w-hLeft;
+      const beside=w>2*mx?Math.min((w-2*mx)/vw,(h-2*m)/vh):0;
+      const above=Math.min((w-2*m)/vw,(hTop-m)/vh);
+      if(above>beside){base=above;topY=m+(hTop-m-vh*above)/2;}
+      else if(beside>0) base=beside;
+    }
+  }
   // The slider is a multiplier on that margin fit, so it is held to what the leaf can
   // hold: at the top of its range the carving reaches the leaf edge and no further.
   const want=fit&&fit.scale>0?fit.scale:1;
@@ -366,14 +411,17 @@ function uploadedLeaf(svgText,w,h,fit){
   // Centre first, then nudge, then clamp the nudge so it can never push the drawing
   // off the leaf however far the slider is dragged.
   const x=clamp((w-vw*k)/2+dx*w,Math.min(0,w-vw*k),Math.max(0,w-vw*k));
-  const y=clamp((h-vh*k)/2+dy*h,Math.min(0,h-vh*k),Math.max(0,h-vh*k));
+  const y=clamp((topY!==null?topY+(vh*base-vh*k)/2:(h-vh*k)/2)+dy*h,Math.min(0,h-vh*k),Math.max(0,h-vh*k));
   // translate(-vx -vy) undoes the viewBox origin, so the ink starts at 0,0 before it is placed
   const shift=(vx||vy)?` translate(${f(-vx)} ${f(-vy)})`:"";
   // The scale needs more decimals than a coordinate does. A traced carving can be a
   // thousand units tall, so two decimals on the scale alone is a couple of units of
   // error at the far end - enough to push the bottom of the drawing back over the edge
   // the clamp above just pulled it inside.
-  return {main:`<g transform="translate(${f(x)} ${f(y)}) scale(${+k.toPrecision(8)})${shift}">${inner}</g>`,det:""};
+  // The right leaf of a double door is drawn mirrored. "Same" turns the drawing back, in its own
+  // place, so lettering and logos read correctly on both leaves.
+  const body=(same||half==="right")&&rightLeaf?`<g transform="translate(${f(2*vx+vw)} 0) scale(-1 1)">${inner}</g>`:inner;
+  return {main:`<g transform="translate(${f(x)} ${f(y)}) scale(${+k.toPrecision(8)})${shift}">${body}</g>`,det:"",box:{x,y,w:vw*k,h:vh*k}};
 }
 
 /* ---------- leaf renderer ---------- */
@@ -383,7 +431,7 @@ function leafSVG(design,w,h,doorHex,orn,opts){
   const edge=mix(doorHex,"#000",.28);
   let out=`<defs><filter id="g${id}" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency="0.018 0.42" numOctaves="2" seed="7"/><feColorMatrix type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -1.3 0.92"/></filter>`;
   const uploaded = !!(opts&&opts.designSvg);
-  const d = uploaded ? uploadedLeaf(opts.designSvg,w,h,opts.fit)
+  const d = uploaded ? uploadedLeaf(opts.designSvg,w,h,opts.fit,!!opts.handle,!!opts.rightLeaf,opts.doorType||"SINGLE")
           : (design!=="plain"&&BUILD[design]) ? BUILD[design](w,h)
           : null;
   if(d) out+=`<g id="o${id}">${d.main}</g>`;
@@ -392,6 +440,10 @@ function leafSVG(design,w,h,doorHex,orn,opts){
   // lines. The 15 built-ins are drawn to fit and are left untouched, so they render
   // exactly as before.
   if(d&&uploaded) out+=`<clipPath id="nkc${id}"><rect width="${f(w)}" height="${f(h)}"/></clipPath>`;
+  // A carving with its own colours does not answer to currentColor, so its carved shadow and
+  // light are made from its outline instead. Without this they would be faint copies of the colours.
+  const ownColours=!!(d&&uploaded&&!/currentColor/i.test(opts.designSvg));
+  if(ownColours) out+=`<filter id="kd${id}" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0"/></filter><filter id="kl${id}" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1 0"/></filter>`;
   out+=`</defs>`;
   out+=`<rect width="${f(w)}" height="${f(h)}" fill="${doorHex}"/>`;
   out+=`<rect width="${f(w)}" height="${f(h)}" filter="url(#g${id})" opacity="${lum(doorHex)>.5?.1:.22}"/>`;
@@ -399,8 +451,8 @@ function leafSVG(design,w,h,doorHex,orn,opts){
   if(d){
     const k=Math.max(1.1,w/90);
     if(uploaded) out+=`<g clip-path="url(#nkc${id})">`;
-    out+=`<use href="#o${id}" style="color:#000" opacity=".42" transform="translate(${f(k)} ${f(k*1.3)})"/>`;
-    out+=`<use href="#o${id}" style="color:#fff" opacity="${lum(doorHex)>.6?.55:.28}" transform="translate(${f(-k*.7)} ${f(-k*.8)})"/>`;
+    out+=`<use href="#o${id}" style="color:#000"${ownColours?` filter="url(#kd${id})"`:""} opacity=".42" transform="translate(${f(k)} ${f(k*1.3)})"/>`;
+    out+=`<use href="#o${id}" style="color:#fff"${ownColours?` filter="url(#kl${id})"`:""} opacity="${lum(doorHex)>.6?.55:.28}" transform="translate(${f(-k*.7)} ${f(-k*.8)})"/>`;
     out+=`<use href="#o${id}" style="color:${orn}"/>`;
     out+=`<g>${d.det}</g>`;
     if(uploaded) out+=`</g>`;
@@ -425,7 +477,7 @@ function renderDoor(o){
   const vbW=padL+FT*2+W+padR, vbH=padT+FT+H+padB;
   const doorHex=o.doorHex, orn=o.ornHex, design=o.designKey&&BUILD[o.designKey]?o.designKey:"plain";
   // An uploaded carving has no BUILD entry; its drawing comes in as o.designSvg.
-  const extra={handle:true, designSvg:o.designSvg||null, fit:o.fit||null};
+  const extra={handle:true, designSvg:o.designSvg||null, fit:o.fit||null, doorType:o.type==="DOUBLE"?"DOUBLE":"SINGLE"};
   const frame=mix(doorHex,"#000000",.35), ink=o.inkHex||"#6b6259";
   const ox=padL+FT, oy=padT+FT;
   let g=`<rect x="${padL}" y="${padT}" width="${f(W+FT*2)}" height="${f(H+FT)}" fill="${frame}"/>`;
@@ -436,7 +488,7 @@ function renderDoor(o){
     const lw=W/2;
     g+=`<g transform="translate(${f(ox)} ${f(oy)})">${leafSVG(design,lw,H,doorHex,orn,extra)}</g>`;
     // the right leaf is mirrored, same as every built-in: an asymmetric upload shows reversed here
-    g+=`<g transform="translate(${f(ox+W)} ${f(oy)}) scale(-1 1)">${leafSVG(design,lw,H,doorHex,orn,extra)}</g>`;
+    g+=`<g transform="translate(${f(ox+W)} ${f(oy)}) scale(-1 1)">${leafSVG(design,lw,H,doorHex,orn,{...extra,rightLeaf:true})}</g>`;
   }
   g+=`<rect x="${f(padL-6)}" y="${f(padT+FT+H)}" width="${f(W+FT*2+12)}" height="5" fill="${mix(frame,"#000000",.2)}"/>`;
   if(o.dims!==false){
@@ -446,13 +498,20 @@ function renderDoor(o){
     g+=`<path d="M${f(dx)} ${f(oy)} V${f(oy+H)} M${f(dx-6)} ${f(oy)} H${f(dx+6)} M${f(dx-6)} ${f(oy+H)} H${f(dx+6)}" ${dim}/>`;
     g+=`<text x="${f(dx+10)}" y="${f(oy+H/2+4)}" font-family="monospace" font-size="13" fill="${ink}" transform="rotate(-90 ${f(dx+10)} ${f(oy+H/2)})" text-anchor="middle">${ftin(o.heightFt)}</text>`;
   }
-  return { viewBox:`0 0 ${f(vbW)} ${f(vbH)}`, svg:g };
+  return { viewBox:`0 0 ${f(vbW)} ${f(vbH)}`, svg:g, leaf:{x:ox,y:oy,w:o.type==="DOUBLE"?W/2:W,h:H,fullW:W} };
+}
+
+/** Where an uploaded carving sits on its leaf, for the handles that move it by hand. */
+function carvingBox(o){
+  const W=o.widthFt*U, H=o.heightFt*U;
+  const d=uploadedLeaf(o.designSvg,o.type==="DOUBLE"?W/2:W,H,null,true,false,o.type==="DOUBLE"?"DOUBLE":"SINGLE");
+  return d?d.box:null;
 }
 
 /** Small thumbnail of one leaf (for cards) */
 function renderThumb(designKey, doorHex, ornHex, designSvg){
-  return { viewBox:"-14 -12 148 224", svg: leafSVG(designKey&&BUILD[designKey]?designKey:"plain",120,200,doorHex,ornHex,{designSvg:designSvg||null}) };
+  return { viewBox:"-14 -12 148 224", svg: leafSVG(designKey&&BUILD[designKey]?designKey:"plain",120,200,doorHex,ornHex,{designSvg:designSvg||null,doorType:"THUMB"}) };
 }
 
 const DESIGN_KEYS = Object.keys(BUILD);
-module.exports = { renderDoor, renderThumb, toneOf, lum, mix, ftin, DESIGN_KEYS };
+module.exports = { renderDoor, renderThumb, carvingBox, toneOf, lum, mix, ftin, DESIGN_KEYS };

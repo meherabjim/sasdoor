@@ -34,3 +34,15 @@ export function onlySent<T extends Record<string, unknown>>(parsed: T, body: unk
 export const zMoney = z.coerce.number().min(0, "cannot be negative");
 export const zPercent = z.coerce.number().min(0, "cannot be negative").max(1000);
 export const zBool = z.union([z.boolean(), z.enum(["true", "false"]).transform((v) => v === "true")]);
+
+/**
+ * A phone number from any country: 01712345678, +8801712345678, +1 (415) 555-0100, 07700 900123.
+ * Spaces, dashes, dots and brackets are dropped so the same number always looks the same; what is
+ * left must be 6-15 digits, optionally after a +. (Bangladesh numbers stay exactly as typed.)
+ */
+/** A phone number in one form: no spaces or dashes, and a Bangladeshi mobile as 01XXXXXXXXX (+880 and 880 dropped). */
+export const normalizePhone = (v: string) => {
+  const s = v.trim().replace(/[\s\-().]/g, "");
+  return /^(\+?88)01\d{9}$/.test(s) ? s.replace(/^\+?88/, "") : s;
+};
+export const zPhone = z.string().trim().transform(normalizePhone).pipe(z.string().regex(/^\+?\d{6,15}$/, "Enter a valid phone number"));

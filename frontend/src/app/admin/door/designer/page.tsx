@@ -8,6 +8,7 @@ import { Badge, Button, Card, ErrorBox, Field, Input, Loading, Modal, PageHeader
 import { DesignThumb, DoorPreview, lum, ornColor, useDesignSvg } from "@/components/erp/DoorPreview";
 import { DesignUploadModal } from "@/components/erp/DesignUploadModal";
 import { CustomerView, customerLines } from "@/components/erp/CustomerView";
+import { PHONE_PATTERN, phonePlaceholder } from "@/lib/phone";
 
 type Stock = { id: number; source: string; availableCft: number; sellingPricePerCft: string; activeCostPerCft: string; woodType: { nameEn: string; nameBn: string; active: boolean } };
 type Color = { id: number; type: "DOOR" | "DESIGN"; nameEn: string; colorCode: string; isToneOnTone: boolean; active: boolean; suggestions: string[]; sellSingle: string; sellDouble: string };
@@ -23,6 +24,10 @@ export default function DesignerPage() {
   const [loadErr, setLoadErr] = useState("");
   const [f, setF] = useState({ doorType: "SINGLE" as "SINGLE" | "DOUBLE", heightFt: 7, widthFt: 3, woodStockId: 0, doorColorId: 0, designId: 0, designColorId: 0, withFrame: true, withFitting: false, withDelivery: false });
   const [quote, setQuote] = useState<Quote | null>(null);
+  /** This order's wastage %, typed by the shop. Empty means Price Settings' default. */
+  const [waste, setWaste] = useState("");
+  const wasteSet = waste.trim() !== "" && Number(waste) >= 0 && Number(waste) <= 100;
+  const wasteBody = wasteSet ? { wastagePercent: Number(waste) } : {};
   const [qErr, setQErr] = useState("");
   const [saveOpen, setSaveOpen] = useState<false | "ESTIMATE" | "ORDER">(false);
   const [editEst, setEditEst] = useState<any | null>(null);
@@ -47,6 +52,7 @@ export default function DesignerPage() {
         if (editId) api.get(`/api/admin/estimates/${editId}`).then((e: any) => {
           if (e.status !== "NEW") return;
           setEditEst(e);
+          setWaste(e.wastagePercent != null && Number(e.wastagePercent) !== Number(settings?.wastagePercent) ? String(Number(e.wastagePercent)) : "");
           setF({ doorType: e.doorType, heightFt: num(e.heightFt), widthFt: num(e.widthFt), woodStockId: e.woodStockId, doorColorId: e.doorColorId ?? 0, designId: e.designId ?? 0, designColorId: e.designColorId ?? (c.find((k) => k.type === "DESIGN")?.id ?? 0), withFrame: e.withFrame, withFitting: e.withFitting, withDelivery: e.withDelivery });
           if (!s.some((x) => x.id === e.woodStockId)) setRef((r) => r && ({ ...r, stock: [...r.stock, stock.find((x) => x.id === e.woodStockId)!].filter(Boolean) }));
           // the estimate's own private carving, so the tile and preview still work
@@ -81,11 +87,12 @@ export default function DesignerPage() {
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(async () => {
       try {
-        const r = await api.post<Quote>("/api/admin/estimates/quote", { ...f, doorColorId: f.doorColorId || null, designId: f.designId || null, designColorId: f.designId ? f.designColorId || null : null });
+        const r = await api.post<Quote>("/api/admin/estimates/quote", { ...f, ...wasteBody, doorColorId: f.doorColorId || null, designId: f.designId || null, designColorId: f.designId ? f.designColorId || null : null });
         setQuote(r.data); setQErr("");
       } catch (e) { setQErr(errMsg(e)); }
     }, 250);
-  }, [f, ref, sizeOk]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [f, ref, sizeOk, waste]);
 
   if (loadErr) return <ErrorBox text={loadErr} />;
   if (!ref) return <Loading />;
@@ -184,6 +191,15 @@ export default function DesignerPage() {
               <Toggle checked={f.withFrame} onChange={(v) => set({ withFrame: v })} label="With frame" />
               <Toggle checked={f.withFitting} onChange={(v) => set({ withFitting: v })} label="With fitting" />
               <Toggle checked={f.withDelivery} onChange={(v) => set({ withDelivery: v })} label="With delivery" />
+              {/* this order's wastage; Price Settings holds the default every order starts from */}
+              <div className="mt-3 flex flex-wrap items-center gap-2 text-sm text-[#4a3d33]">
+                <span>Wastage</span>
+                <span className="w-20"><Input type="number" min={0} max={100} step={0.5} value={waste} placeholder={String(Number(ref?.settings?.wastagePercent ?? 10))} onChange={(e) => setWaste(e.target.value)} aria-label="Wastage percent for this order" /></span>
+                <span>%</span>
+                {wasteSet
+                  ? <button type="button" onClick={() => setWaste("")} className="text-xs text-[#8a5a1c] hover:underline">Use default ({Number(ref?.settings?.wastagePercent ?? 10)}%)</button>
+                  : <span className="text-xs text-[#9a8b7e]">Default from Price Settings</span>}
+              </div>
             </div>
           </div>
         </Card>
@@ -257,8 +273,8 @@ export default function DesignerPage() {
           <button onClick={() => setUploadOpen(true)}
             className="flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-[#e0d6ca] bg-[#faf7f3] p-2 text-center transition hover:border-[#c8963e]">
             <ImagePlus className="h-7 w-7 text-[#c8963e]" />
-            <span className="text-[13px] font-semibold leading-tight text-[#1f1712]">Customer's photo</span>
-            <span className="text-[11px] leading-tight text-[#9a8b7e]">Carving from a picture</span>
+            <span className="text-[13px] font-semibold leading-tight text-[#1f1712]">Upload design</span>
+            <span className="text-[11px] leading-tight text-[#9a8b7e]">AI, PDF, SVG or photo</span>
           </button>
 
           {[{ id: 0, key: "plain", nameEn: "Plain", noteEn: "No carving", allowDouble: true, sellSingle: "0", sellDouble: "0", labourSellSingle: "0", labourSellDouble: "0" } as Design, ...ref.designs]
@@ -268,7 +284,7 @@ export default function DesignerPage() {
                 <button onClick={() => set({ designId: d.id })} aria-pressed={f.designId === d.id} className="flex flex-col gap-1.5 text-left">
                   <DesignThumb design={d.id ? d : null} doorHex={doorHex} ornHex={orn} className="aspect-[3/5] w-full rounded-md bg-[#efeae3]" />
                   <span className="text-[13px] font-semibold leading-tight text-[#1f1712]">{d.nameEn}</span>
-                  <span className="font-mono text-xs text-[#a0712a]">{d.id ? `+${tk(price(d.sellSingle, d.sellDouble) + price(d.labourSellSingle, d.labourSellDouble))}` : "৳0"}</span>
+                  <span className="font-mono text-xs text-[#a0712a]">{d.id ? `+${tk(price(d.sellSingle, d.sellDouble) + price(d.labourSellSingle, d.labourSellDouble))}` : tk(0)}</span>
                 </button>
                 {d.visibility === "PRIVATE" && (
                   <button title="Add to my carving gallery" onClick={() => promote(d)}
@@ -321,8 +337,8 @@ export default function DesignerPage() {
             .catch(() => {});
         }} />
 
-      <OrderModal key={String(saveOpen)} open={!!saveOpen} mode={saveOpen || "ESTIMATE"} onClose={() => setSaveOpen(false)} edit={editEst}
-        payload={{ ...f, doorColorId: f.doorColorId || null, designId: f.designId || null, designColorId: f.designId ? f.designColorId || null : null }}
+      <OrderModal key={String(saveOpen)} open={!!saveOpen} mode={saveOpen || "ESTIMATE"} onClose={() => setSaveOpen(false)} edit={editEst} takeMoney={!!(ref?.settings as { manualPayments?: boolean } | undefined)?.manualPayments}
+        payload={{ ...f, ...wasteBody, doorColorId: f.doorColorId || null, designId: f.designId || null, designColorId: f.designId ? f.designColorId || null : null }}
         quote={quote} preview={{ type: f.doorType, heightFt: f.heightFt, widthFt: f.widthFt, doorHex, designKey: design?.key, designSvg, ornHex: orn }}
         summary={[["Door", `${f.doorType === "DOUBLE" ? "Double" : "Single"} ${f.heightFt}' × ${f.widthFt}'`], ["Wood", ref.stock.find((x) => x.id === f.woodStockId)?.woodType.nameEn ?? "—"], ["Door color", doorColor?.nameEn ?? "—"], ["Carving", design ? `${design.nameEn} · ${designColor?.nameEn ?? ""}` : "Plain"]]}
         /* Saved or ordered, you land on the thing you just made: the full estimate, with
@@ -389,12 +405,14 @@ function CostChart({ lines, total }: { lines: { type: string; name: string; sell
   );
 }
 
-function OrderModal({ open, mode, onClose, payload, quote, preview, summary, edit, onSaved }: {
+function OrderModal({ open, mode, onClose, payload, quote, preview, summary, edit, onSaved, takeMoney = true }: {
   open: boolean; mode: "ESTIMATE" | "ORDER"; onClose: () => void; payload: object; quote: Quote | null; edit: any | null;
+  /** Admin permission is on (Settings → Payment System): an advance can be taken here. */
+  takeMoney?: boolean;
   preview: { type: "SINGLE" | "DOUBLE"; heightFt: number; widthFt: number; doorHex: string; designKey?: string; designSvg?: string | null; ornHex: string };
   summary: [string, string][]; onSaved: (id: number, print: boolean) => void;
 }) {
-  const [c, setC] = useState({ name: "", phone: "", address: "", note: "", discount: "", advance: "", advanceMethod: "CASH" });
+  const [c, setC] = useState({ name: "", phone: "", address: "", note: "", discount: "", advance: "", advanceMethod: "CASH", advanceRef: "" });
   const [print, setPrint] = useState(mode === "ORDER");
   const isOrder = mode === "ORDER" && !edit;
   const { busy, run } = useAction();
@@ -411,10 +429,12 @@ function OrderModal({ open, mode, onClose, payload, quote, preview, summary, edi
     const r = edit
       ? await run(() => api.put<{ id: number }>(`/api/admin/estimates/${edit.id}`, { ...payload, customer, note: c.note || null, discount: num(c.discount) }))
       : await run(async () => {
-          const res = await api.post<{ id: number }>("/api/admin/estimates", { ...payload, customer, note: c.note || null, discount: num(c.discount), advance: isOrder ? num(c.advance) : 0, advanceMethod: c.advanceMethod });
-          if (isOrder) await api.patch(`/api/admin/estimates/${res.data.id}/status`, { status: "CONFIRMED" });
-          return res;
-        }, isOrder ? "Order confirmed. Wood deducted from stock" : "Estimate saved");
+          const res = await api.post<{ id: number; payFirst?: boolean }>("/api/admin/estimates", { ...payload, asOrder: isOrder, customer, note: c.note || null, discount: num(c.discount), advance: isOrder ? num(c.advance) : 0, advanceMethod: c.advanceMethod, advanceRef: c.advanceMethod !== "CASH" && c.advanceRef.trim() ? c.advanceRef.trim() : null });
+          // Admin permission off: it waits for its online payment like a customer's order; the order page opens the payment box
+          if (res.data.payFirst) { window.location.href = `/admin/door/estimates/${res.data.id}?pay=1`; return null; }
+          if (isOrder) { await api.patch(`/api/admin/estimates/${res.data.id}/status`, { status: "CONFIRMED" }); return { ...res, message: "Order confirmed. Wood deducted from stock" }; }
+          return { ...res, message: "Estimate saved" };
+        });
     if (r) onSaved(r.data.id, print);
   };
   return (
@@ -432,14 +452,15 @@ function OrderModal({ open, mode, onClose, payload, quote, preview, summary, edi
         <div className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Customer name"><Input id="s-name" required value={c.name} onChange={(e) => setC({ ...c, name: e.target.value })} /></Field>
-            <Field label="Phone"><Input id="s-phone" required inputMode="numeric" pattern="01[0-9]{9}" placeholder="01XXXXXXXXX" value={c.phone} onChange={(e) => setC({ ...c, phone: e.target.value })} /></Field>
+            <Field label="Phone"><Input id="s-phone" required inputMode="tel" pattern={PHONE_PATTERN} placeholder={phonePlaceholder()} value={c.phone} onChange={(e) => setC({ ...c, phone: e.target.value })} /></Field>
           </div>
           <Field label="Address"><Input id="s-addr" value={c.address} onChange={(e) => setC({ ...c, address: e.target.value })} /></Field>
           <Field label="Note (delivery date, special requests)"><Textarea id="s-note" rows={2} value={c.note} onChange={(e) => setC({ ...c, note: e.target.value })} /></Field>
           <div className={`grid gap-3 ${isOrder ? "sm:grid-cols-3" : "sm:grid-cols-1"}`}>
             <Field label="Discount"><Input id="s-disc" type="number" min={0} value={c.discount} onChange={(e) => setC({ ...c, discount: e.target.value })} /></Field>
-            {isOrder && <Field label="Paid now (advance)"><Input id="s-adv" type="number" min={0} max={grand > 0 ? grand : undefined} value={c.advance} onChange={(e) => setC({ ...c, advance: e.target.value })} /></Field>}
-            {isOrder && <Field label="Method"><Select id="s-met" value={c.advanceMethod} onChange={(e) => setC({ ...c, advanceMethod: e.target.value })}>{METHODS.filter(([k]) => k !== "LC").map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select></Field>}
+            {isOrder && takeMoney && <Field label="Paid now (advance)"><Input id="s-adv" type="number" min={0} max={grand > 0 ? grand : undefined} value={c.advance} onChange={(e) => setC({ ...c, advance: e.target.value })} /></Field>}
+            {isOrder && takeMoney && <Field label="Method"><Select id="s-met" value={c.advanceMethod} onChange={(e) => setC({ ...c, advanceMethod: e.target.value })}>{METHODS.filter(([k]) => k !== "LC").map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select></Field>}
+            {isOrder && takeMoney && num(c.advance) > 0 && c.advanceMethod !== "CASH" && <Field label="Transaction ID / reference"><Input id="s-ref" value={c.advanceRef} maxLength={60} placeholder="e.g. bKash TrxID" onChange={(e) => setC({ ...c, advanceRef: e.target.value })} /></Field>}
           </div>
           <div className="grid grid-cols-3 overflow-hidden rounded-xl border border-[#e8e0d6] text-center [font-variant-numeric:tabular-nums]">
             <div className="p-3"><div className="text-xs text-[#7a6a5d]">Total price</div><div className="font-mono text-lg font-semibold">{tk(grand)}</div></div>

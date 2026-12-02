@@ -6,6 +6,7 @@ import { useState } from "react";
 
 import { updateDemoPassword } from "@/services/demoAuth.service";
 import { isAdminRole } from "@/context/AuthContext";
+import { shopName } from "@/lib/shop";
 
 
 export default function ResetPasswordPage(){
@@ -137,7 +138,7 @@ text-[#60331b]
 "
 
 >
-SASDOOR
+{shopName()}
 </h1>
 
 

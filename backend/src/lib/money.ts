@@ -34,3 +34,17 @@ export function resolvePrice(input: {
     sellDouble: sellFrom(costDouble, input.profitPercent),
   };
 }
+
+/**
+ * A price in the shop's own currency (Settings → Company), e.g. "৳54,138", "$451", "€1,200".
+ * Whole units, like everywhere a customer reads a price; the books keep the paisa/cents.
+ */
+export function formatMoney(amount: number, currency = "BDT") {
+  try {
+    return new Intl.NumberFormat(currency === "BDT" || currency === "INR" ? "en-IN" : "en-US", {
+      style: "currency", currency, currencyDisplay: "narrowSymbol", maximumFractionDigits: 0, minimumFractionDigits: 0,
+    }).format(Math.round(amount));
+  } catch {
+    return `${currency} ${Math.round(amount).toLocaleString("en-US")}`;
+  }
+}

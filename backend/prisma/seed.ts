@@ -1,5 +1,5 @@
 /**
- * SAS DOOR seed: Super Admin + default price lists.
+ * Seed: Super Admin + sample price lists (wood, colours, carvings, labour) to start from.
  * Safe to run again: existing rows are NOT overwritten (admin edits stay).
  */
 import "dotenv/config";

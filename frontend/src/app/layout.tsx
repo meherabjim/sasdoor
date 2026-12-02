@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { getShopServer } from "@/lib/shopServer";
 
 import { Geist, Geist_Mono } from "next/font/google";
 
@@ -25,14 +26,11 @@ const geistMono = Geist_Mono({
 
 
 
-export const metadata: Metadata = {
-
-  title:"SAS DOOR",
-
-  description:
-  "SAS DOOR - Your trusted partner for all your door needs",
-
-};
+/** The browser tab and search results carry the company name from Settings → Company. */
+export async function generateMetadata(): Promise<Metadata> {
+  const { name } = await getShopServer();
+  return { title: { default: name, template: `%s — ${name}` }, description: `${name} - Your trusted partner for all your door needs` };
+}
 
 
 

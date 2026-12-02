@@ -14,8 +14,8 @@ import { isAdminRole, useAuth } from "@/context/AuthContext";
  * shop should appear without a reload), and straight away when something is marked read.
  */
 
-export type Unread = { updates: number; orders: number; attention: number };
-const NONE: Unread = { updates: 0, orders: 0, attention: 0 };
+export type Unread = { updates: number; orders: number; attention: number; payDue: number };
+const NONE: Unread = { updates: 0, orders: 0, attention: 0, payDue: 0 };
 const CHANGED = "sas:unread-changed";
 
 export function useUnread(): Unread {

@@ -37,6 +37,19 @@ const nextConfig = {
     formats: ["image/avif", "image/webp"],
   },
 
+  // Old admin addresses. Sent on before the page loads: a redirect() while rendering inside
+  // AdminShell, which draws "Checking…" first, crashes with "Rendered more hooks".
+  async redirects() {
+    return [
+      ["/admin/navbar", "/admin/website"],
+      ["/admin/quotation", "/admin/door/orders"],
+      ["/admin/suppliers", "/admin/supplier/suppliers"],
+      ["/admin/wood-entry", "/admin/supplier/purchase"],
+      ["/admin/wood-history", "/admin/supplier/history"],
+      ["/admin/wood-stock", "/admin/supplier/stock"],
+    ].map(([source, destination]) => ({ source, destination, permanent: false }));
+  },
+
 };
 
 module.exports = nextConfig;

@@ -14,6 +14,7 @@ import { useLanguage } from "@/context/LanguageContext";
 
 import doorImage from "@/assets/door/full-design/design6.png";
 import sasLogo from "@/assets/logo/sas_door_logo.png";
+import { shopName } from "@/lib/shop";
 
 
 function roleFromResponse(response: Record<string, unknown>) {
@@ -205,7 +206,7 @@ bg-[#2b170d]
 
 src={doorImage.src}
 
-alt="SAS Door"
+alt={shopName()}
 
 className="
 absolute
@@ -320,7 +321,7 @@ text-[#f5dfbf]
 >
 
 Secure access. Smart control.
-Modern living with SASDOOR technology.
+Your orders and your door, in one place.
 
 </p>
 
@@ -449,7 +450,7 @@ gap-3
 
 src={sasLogo.src}
 
-alt="SAS Door Logo"
+alt={shopName()}
 
 className="
 h-12
@@ -479,7 +480,7 @@ text-[#60331b]
 
 >
 
-SASDOOR
+{shopName()}
 
 </h1>
 

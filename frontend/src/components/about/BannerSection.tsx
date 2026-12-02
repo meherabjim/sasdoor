@@ -124,7 +124,7 @@ export default function BannerSection() {
 
             src={aboutImage}
 
-            alt="SAS Door premium entrance"
+            alt="Premium entrance door"
 
             fill
 

@@ -12,6 +12,7 @@ import en from "../../messages/en.json";
 import bn from "../../messages/bn.json";
 
 import { useLanguage } from "../../context/LanguageContext";
+import { shopName } from "@/lib/shop";
 
 
 export default function Footer() {
@@ -64,7 +65,7 @@ lg:grid-cols-3
 
 <Image
 src={Logo}
-alt="SAS DOOR"
+alt={shopName()}
 width={240}
 height={240}
 className="w-full h-auto"
@@ -321,7 +322,7 @@ lg:flex-row
 <div className="text-white/80">
 
 
-Copyright © {new Date().getFullYear()} SAS DOOR, {t.copyright}{" "}
+Copyright © {new Date().getFullYear()} {t.company}, {t.copyright}{" "}
 
 
 <a

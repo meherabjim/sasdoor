@@ -28,6 +28,8 @@ export function usePhotoTrace(open: boolean, nothingMsg: string) {
   const [coverage, setCoverage] = useState(0);
   const [density, setDensity] = useState(0);
   const [mask, setMask] = useState<ImageData | null>(null);
+  /** The carving in the photo's own colours, its main colours, and whether the photo is colourful. */
+  const [colour, setColour] = useState<{ svg: string; colours: string[]; colourful: boolean }>({ svg: "", colours: [], colourful: false });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
 
@@ -97,6 +99,7 @@ export function usePhotoTrace(open: boolean, nothingMsg: string) {
       const px = corners.map((p) => ({ x: p.x * src.width, y: p.y * src.height }));
       const out = extractDesign(src, px, opts);
       setSvg(out.svg); setPaths(out.paths); setCoverage(out.coverage); setDensity(out.density); setMask(out.preview);
+      setColour({ svg: out.colourSvg, colours: out.colours, colourful: out.colourful });
       if (!out.svg) setErr(nothingMsg);
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
   }, [src, corners, opts, nothingMsg]);
@@ -111,5 +114,6 @@ export function usePhotoTrace(open: boolean, nothingMsg: string) {
     step, setStep, file, preview, corners, startDrag, cornerBox,
     opts, setOpts, setKind, setErase, resetOpts,
     svg, paths, coverage, density, mask, busy, err, setErr, pick,
+    colourSvg: colour.svg, colours: colour.colours, colourful: colour.colourful,
   };
 }

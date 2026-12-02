@@ -28,6 +28,7 @@
     "express": "^5.1.0",
     "jsonwebtoken": "^9.0.2",
     "multer": "^2.0.2",
+    "pdfjs-dist": "4.10.38",
     "zod": "^3.25.76"
   },
   "devDependencies": {

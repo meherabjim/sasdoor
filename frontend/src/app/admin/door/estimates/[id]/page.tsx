@@ -7,8 +7,11 @@ import { api, fmtDate, fmtNum, ftin, METHODS, num, STATUS, tk } from "@/lib/erp"
 import { Badge, Button, Card, ErrorBox, Field, Input, Loading, Modal, PageHeader, Stat, Table, Td, Textarea, useAction, useConfirm, useLoad } from "@/components/erp/ui";
 import { DoorPreview, toneOf, useDesignSvg } from "@/components/erp/DoorPreview";
 import { PaymentModal } from "@/components/erp/PaymentModal";
+import { PayNowModal } from "@/components/dashboard/PayNow";
 import { WorkSheet } from "@/components/erp/WorkSheet";
 import { CustomerPhoto } from "@/components/erp/CustomerPhoto";
+import { shopName } from "@/lib/shop";
+import { PHONE_PATTERN } from "@/lib/phone";
 
 const NEXT: Record<string, [string, string] | undefined> = {
   NEW: ["CONFIRMED", "Confirm (deduct wood from stock)"],
@@ -20,6 +23,15 @@ const NEXT: Record<string, [string, string] | undefined> = {
 export default function EstimateDetail({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const { data: e, loading, error, reload } = useLoad<any>(`/api/admin/estimates/${id}`);
+  // Admin permission (Settings → Payment System): only then can a payment be added here by hand
+  const perm = useLoad<{ manualPayments: boolean }>("/api/admin/settings");
+  const takeMoney = !!perm.data?.manualPayments;
+  const gallery = useAction();
+  const galleryBusy = gallery.busy;
+  /** Keep an order's own carving for other customers too. */
+  const toGallery = async () => {
+    if (await gallery.run(() => api.patch(`/api/admin/designs/${e.orderCarving.id}/visibility`, { visibility: "LIBRARY" }))) reload();
+  };
   const { data: settings } = useLoad<any>("/api/admin/settings");
   const { data: workers } = useLoad<any[]>("/api/admin/workers");
   /**
@@ -33,6 +45,8 @@ export default function EstimateDetail({ params }: { params: Promise<{ id: strin
   const { busy, run } = useAction();
   const confirm = useConfirm();
   const [pay, setPay] = useState(false);
+  // the online payment box, as the customer's: ?pay=1 when the shop has just saved an order that waits for its payment
+  const [online, setOnline] = useState(() => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("pay") === "1");
   const [info, setInfo] = useState<any | null>(null);
   const printed = useRef(false);
   useEffect(() => {
@@ -89,6 +103,17 @@ export default function EstimateDetail({ params }: { params: Promise<{ id: strin
             </dl>
             <WoodBreakdown e={e} />
             <CustomerPhoto url={e.customDesignSourceUrl} fileName={`${e.estimateNo}-customer-photo`} className="mt-4" />
+            {/* a carving uploaded while taking this order: it belongs to this order, like a customer's own */}
+            {e.orderCarving && (
+              <div className="mt-4 rounded-lg border border-[#eadfd1] bg-[#faf7f3] p-3">
+                <p className="text-sm font-semibold text-[#1f1712]">Carving made for this order</p>
+                <p className="mt-0.5 text-xs leading-5 text-[#7a6a5d]">{e.orderCarving.name} is kept with this order only. It is not in your carving gallery or on the website.</p>
+                <Button size="sm" variant="soft" className="mt-2" busy={galleryBusy} onClick={toGallery}>Add to carving gallery</Button>
+                {e.orderCarving.sourceUrl && (/\.(jpe?g|png|webp|gif)$/i.test(e.orderCarving.sourceUrl)
+                  ? <CustomerPhoto url={e.orderCarving.sourceUrl} fileName={`${e.estimateNo}-original`} label="Original photo" className="mt-3" />
+                  : <a href={e.orderCarving.sourceUrl} target="_blank" rel="noopener noreferrer" download className="mt-3 inline-flex items-center gap-1.5 rounded-md border border-[#e0d6ca] bg-white px-3 py-1.5 text-xs font-medium text-[#4a3d33] hover:bg-[#faf7f3]">Download the original design file (.{e.orderCarving.sourceUrl.split(".").pop()})</a>)}
+              </div>
+            )}
           </Card>
 
           <div className="space-y-5">
@@ -106,13 +131,28 @@ export default function EstimateDetail({ params }: { params: Promise<{ id: strin
               workers={workers ?? []} locked={e.status === "NEW" || e.status === "QUOTED" || e.status === "CANCELLED"}
               onChange={reload} />
 
-            <Card title="Payment" actions={e.status !== "CANCELLED" && e.due > 0 && <Button size="sm" onClick={() => setPay(true)}>+ Payment</Button>}>
+            <Card title={e.payFirst ? "Payment · Awaiting payment" : e.cashOnDelivery ? "Payment · Cash on delivery" : "Payment"} actions={e.status !== "CANCELLED" && e.due > 0 && (
+              <span className="flex gap-2">
+                {/* cash or any amount by hand: Admin permission on (or a cash-on-delivery order) */}
+                {(takeMoney || e.cashOnDelivery) && <Button size="sm" variant="soft" onClick={() => setPay(true)}>+ Payment</Button>}
+                {/* online, as the customer would pay: any amount with Admin permission on, the shop's rule with it off */}
+                <Button size="sm" onClick={() => setOnline(true)}>Online payment</Button>
+              </span>
+            )}>
               {e.payments.length === 0 ? <p className="text-sm text-[#9a8b7e]">No payments yet</p> : (
                 <ul className="divide-y divide-[#f1ebe3] text-sm">
                   {e.payments.map((p: any) => (
                     <li key={p.id} className="flex items-center justify-between py-2.5">
-                      <span>{fmtDate(p.paidAt)} · {METHODS.find(([k]) => k === p.method)?.[1]}{p.note ? ` · ${p.note}` : ""}</span>
+                      <span>
+                        {fmtDate(p.paidAt)} · {p.gatewayName ? "Online" : METHODS.find(([k]) => k === p.method)?.[1]}{p.note ? ` · ${p.note}` : ""}
+                        {p.gatewayRef && <span className="ml-1 font-mono text-xs text-[#9a8b7e]">· Ref {p.gatewayRef}</span>}
+                        {/* the gateway took a different amount from the one asked: not counted until the shop looks */}
+                        {p.gatewayStatus === "REVIEW" && <span className="ml-2 rounded-full bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-800">Amount to check · not counted yet</span>}
+                      </span>
                       <span className="flex items-center gap-3 font-mono font-semibold">{tk(p.amount)}
+                        {p.gatewayStatus === "REVIEW" && (
+                          <Button size="sm" variant="soft" onClick={async () => { if (await confirm({ title: "Accept this payment?", message: "Check it in your gateway dashboard first. Accepting adds it to what the customer has paid.", confirmText: "Accept" }) && await run(() => api.post(`/api/admin/payment-gateways/payments/${p.id}/accept`))) reload(); }}>Accept</Button>
+                        )}
                         <button aria-label="Payment delete" className="text-[#b3a597] hover:text-red-600" onClick={async () => { if (await confirm({ title: "Delete this payment?", message: "The amount comes off the account and the due goes back up.", danger: true, confirmText: "Delete" }) && await run(() => api.del(`/api/admin/estimates/payments/${p.id}`))) reload(); }}><Trash2 className="h-4 w-4" /></button>
                       </span>
                     </li>
@@ -124,18 +164,19 @@ export default function EstimateDetail({ params }: { params: Promise<{ id: strin
         </div>
       </div>
 
+      {online && e.due > 0 && <PayNowModal admin estimateId={e.id} estimateNo={e.estimateNo} due={e.due} onClose={() => { setOnline(false); reload(); }} onPaid={reload} />}
       <PaymentModal open={pay} onClose={() => setPay(false)} due={e.due} path={`/api/admin/estimates/${id}/payments`} onDone={() => { setPay(false); reload(); }} />
       <Modal open={!!info} onClose={() => setInfo(null)} title="Customer, note and discount">
         {info && (
           <form className="space-y-4" onSubmit={async (ev) => { ev.preventDefault(); if (await run(() => api.patch(`/api/admin/estimates/${id}/info`, { customer: { name: info.name, phone: info.phone, address: info.address || null }, note: info.note || null, discount: num(info.discount) }))) { setInfo(null); reload(); } }}>
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Name"><Input id="ei-name" required value={info.name} onChange={(x) => setInfo({ ...info, name: x.target.value })} /></Field>
-              <Field label="Phone"><Input id="ei-phone" required pattern="01[0-9]{9}" value={info.phone} onChange={(x) => setInfo({ ...info, phone: x.target.value })} /></Field>
+              <Field label="Phone"><Input id="ei-phone" required pattern={PHONE_PATTERN} value={info.phone} onChange={(x) => setInfo({ ...info, phone: x.target.value })} /></Field>
             </div>
             <Field label="Address"><Input id="ei-addr" value={info.address} onChange={(x) => setInfo({ ...info, address: x.target.value })} /></Field>
             <Field label="Note"><Textarea id="ei-note" rows={2} value={info.note} onChange={(x) => setInfo({ ...info, note: x.target.value })} /></Field>
             <Field label="Discount" hint={`Total price ${tk(num(e.totalSell) - num(info.discount))}`}><Input id="ei-disc" type="number" min={0} value={info.discount} onChange={(x) => setInfo({ ...info, discount: x.target.value })} /></Field>
-            <p className="text-xs text-[#9a8b7e]">To change size, wood or carving use "Change door" (only for New estimates).</p>
+            <p className="text-xs text-[#9a8b7e]">To change size, wood or carving use &quot;Change door&quot; (only for New estimates).</p>
             <div className="flex justify-end gap-2"><Button type="button" variant="ghost" onClick={() => setInfo(null)}>Cancel</Button><Button busy={busy}>Save</Button></div>
           </form>
         )}
@@ -157,7 +198,7 @@ function Invoice({ e, settings, doorHex, orn, carvingSvg }: { e: any; settings: 
     <div className="hidden bg-white text-[12.5px] text-black print:block">
       <style>{`@page{size:A4;margin:12mm}`}</style>
       <div className="flex items-start justify-between border-b-2 border-black pb-3">
-        <div><div className="text-2xl font-bold tracking-wide">{settings?.companyName ?? "SAS DOOR"}</div><div>{settings?.companyAddress}</div><div>{settings?.companyPhone}</div></div>
+        <div><div className="text-2xl font-bold tracking-wide">{settings?.companyName || shopName()}</div><div>{settings?.companyAddress}</div><div>{settings?.companyPhone}</div></div>
         <div className="text-right"><div className="text-lg font-bold">ESTIMATE / INVOICE</div><div className="font-mono">{e.estimateNo}</div><div>{fmtDate(e.createdAt)}</div><div>Status: {STATUS[e.status]?.label}</div></div>
       </div>
       <div className="mt-3 grid grid-cols-2 gap-4">
@@ -191,11 +232,12 @@ function Invoice({ e, settings, doorHex, orn, carvingSvg }: { e: any; settings: 
       </div>
       {e.payments.length > 0 && (
         <div className="mt-4"><div className="text-[11px] uppercase text-gray-500">Payment</div>
-          {e.payments.map((p: any) => <div key={p.id} className="flex justify-between border-b border-gray-200 py-1"><span>{fmtDate(p.paidAt)} · {METHODS.find(([k]) => k === p.method)?.[1]}{p.note ? ` · ${p.note}` : ""}</span><span>{tk(p.amount)}</span></div>)}
+          {/* the customer's copy: only money that counts (an online payment still being checked is left off) */}
+          {e.payments.filter((p: any) => p.gatewayStatus !== "REVIEW").map((p: any) => <div key={p.id} className="flex justify-between border-b border-gray-200 py-1"><span>{fmtDate(p.paidAt)} · {METHODS.find(([k]) => k === p.method)?.[1]}{p.note ? ` · ${p.note}` : ""}</span><span>{tk(p.amount)}</span></div>)}
         </div>
       )}
       {e.note && <p className="mt-3"><b>Note:</b> {e.note}</p>}
-      <div className="mt-14 flex justify-between"><span className="border-t border-black px-8 pt-1">Customer signature</span><span className="border-t border-black px-8 pt-1">{settings?.companyName ?? "SAS DOOR"}</span></div>
+      <div className="mt-14 flex justify-between"><span className="border-t border-black px-8 pt-1">Customer signature</span><span className="border-t border-black px-8 pt-1">{settings?.companyName || shopName()}</span></div>
     </div>
   );
 }
