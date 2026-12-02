@@ -18,6 +18,8 @@ import { contentAdmin, visitsAdmin } from "./routes/content.routes";
 import upload from "./routes/upload.routes";
 import users from "./routes/users.routes";
 import workers from "./routes/workers.routes";
+import paymentGateways, { publicPaymentRouter } from "./routes/payments.routes";
+import paymentsReport from "./routes/paymentsReport.routes";
 
 const app = express();
 app.use(cors({ origin: env.corsOrigins, credentials: true }));
@@ -34,9 +36,10 @@ app.use("/uploads", (_req, res, next) => {
   next();
 }, express.static(path.resolve(env.uploadDir)));
 
-app.get("/", (_req, res) => res.json({ success: true, message: "SAS DOOR API is running" }));
+app.get("/", (_req, res) => res.json({ success: true, message: "API is running" }));
 
 app.use("/api/auth", auth);
+app.use("/api/public/payment", publicPaymentRouter);
 app.use("/api/public", publicRoutes);
 
 // ---- admin (Super Admin only) ----
@@ -57,6 +60,8 @@ admin.use("/visits", visitsAdmin);
 admin.use("/upload", upload);
 admin.use("/users", users);
 admin.use("/workers", workers);
+admin.use("/payment-gateways", paymentGateways);
+admin.use("/payments", paymentsReport);
 app.use("/api/admin", admin);
 
 app.use(notFoundHandler);

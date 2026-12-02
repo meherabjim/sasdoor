@@ -39,6 +39,7 @@ return (
 <section
 
 className="
+overflow-x-clip
 bg-[#fbf4eb]
 px-4
 py-14

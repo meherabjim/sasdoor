@@ -14,7 +14,7 @@ import { Download, ExternalLink } from "lucide-react";
  * the backend, a different origin, and browsers ignore `download` across origins - the
  * link would just open the picture instead of saving it.
  */
-export function CustomerPhoto({ url, fileName, className = "" }: { url?: string | null; fileName: string; className?: string }) {
+export function CustomerPhoto({ url, fileName, className = "", label = "Customer's original photo" }: { url?: string | null; fileName: string; className?: string; label?: string }) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   if (!url) return null;
@@ -36,7 +36,7 @@ export function CustomerPhoto({ url, fileName, className = "" }: { url?: string 
 
   return (
     <div className={`print:hidden ${className}`}>
-      <div className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-[#7a6a5d]">Customer&apos;s original photo</div>
+      <div className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-[#7a6a5d]">{label}</div>
       <a href={url} target="_blank" rel="noopener noreferrer" className="block overflow-hidden rounded-lg border border-[#e8e0d6] bg-[#efeae3]" title="Open full size">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={url} alt="The photo the customer sent" className="mx-auto max-h-72 w-auto object-contain" />

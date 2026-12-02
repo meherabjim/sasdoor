@@ -2,7 +2,7 @@ import { Router } from "express";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { prisma } from "../config/prisma";
-import { HttpError, ok, parse } from "../lib/http";
+import { HttpError, normalizePhone, ok, parse, zPhone } from "../lib/http";
 import { requireAuth, signToken } from "../middleware/auth";
 
 const r = Router();
@@ -12,7 +12,7 @@ const publicUser = (u: { id: number; name: string; email: string | null; phone: 
 r.post("/register", async (req, res) => {
   const b = parse(z.object({
     name: z.string().trim().min(2, "name is required"),
-    phone: z.string().trim().regex(/^01\d{9}$/, "phone must be 01XXXXXXXXX"),
+    phone: zPhone,
     email: z.string().trim().email().optional().or(z.literal("").transform(() => undefined)),
     password: z.string().min(6, "password must be at least 6 characters"),
     address: z.string().trim().optional(),
@@ -55,7 +55,7 @@ r.post("/register", async (req, res) => {
 r.post("/login", async (req, res) => {
   const b = parse(z.object({ login: z.string().trim().min(3), password: z.string().min(1) }),
     { login: req.body?.login ?? req.body?.email ?? req.body?.phone, password: req.body?.password });
-  const user = await prisma.user.findFirst({ where: { OR: [{ email: b.login.toLowerCase() }, { phone: b.login }] } });
+  const user = await prisma.user.findFirst({ where: { OR: [{ email: b.login.toLowerCase() }, { phone: b.login }, { phone: normalizePhone(b.login) }] } });
   if (!user || !user.active || !(await bcrypt.compare(b.password, user.passwordHash)))
     throw new HttpError(401, "Wrong email/phone or password");
   res.json(ok({ token: signToken({ id: user.id, role: user.role, name: user.name }), user: publicUser(user) }, "Logged in"));

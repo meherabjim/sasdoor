@@ -2,7 +2,7 @@ import { Router } from "express";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { prisma } from "../config/prisma";
-import { bad, idParam, ok, onlySent, parse, zBool } from "../lib/http";
+import { bad, idParam, ok, onlySent, parse, zBool, zPhone } from "../lib/http";
 
 const r = Router();
 const pub = <T extends { passwordHash?: string }>(u: T) => { const { passwordHash, ...rest } = u; void passwordHash; return rest; };
@@ -19,7 +19,7 @@ r.get("/", async (req, res) => {
 r.put("/:id", async (req, res) => {
   const id = idParam(req);
   const b = onlySent(parse(z.object({
-    name: z.string().trim().min(2), email: z.string().trim().email().nullable(), phone: z.string().trim().regex(/^01\d{9}$/, "phone 01XXXXXXXXX").nullable(),
+    name: z.string().trim().min(2), email: z.string().trim().email().nullable(), phone: zPhone.nullable(),
     address: z.string().trim().nullable(), active: zBool,
   }).partial(), req.body), req.body);
   const u = await prisma.user.findUniqueOrThrow({ where: { id } });

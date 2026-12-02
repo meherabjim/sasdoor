@@ -192,10 +192,33 @@ model Setting {
   profitColorPercent   Decimal  @default(25) @db.Decimal(6, 2)
   profitDesignPercent  Decimal  @default(25) @db.Decimal(6, 2)
   profitLabourPercent  Decimal  @default(20) @db.Decimal(6, 2)
-  companyName          String   @default("SAS DOOR")
+  companyName          String   @default("My Company")
   companyPhone         String?
   companyAddress       String?
   companyLogo          String?
+  /// The shop's country, and the time zone every date and daily report is shown in.
+  shopCountry          String   @default("BD")
+  timeZone             String   @default("Asia/Dhaka")
+  /// ISO currency every price, invoice and report is shown in (BDT, USD, EUR…).
+  currency             String   @default("BDT")
+  companyEmail         String?
+  /// "en" or "bn": what a first-time visitor sees.
+  defaultLanguage      String   @default("en")
+  /// False on a fresh install until the owner has filled in the company page once.
+  setupDone            Boolean  @default(false)
+  /// How much a customer must pay online before their order reaches the shop:
+  /// "FULL" the whole price, "PERCENT" an advance of payPercent, "ANY" whatever they choose.
+  payRule              String   @default("FULL")
+  /// The advance, in percent of the price, when payRule is "PERCENT".
+  payPercent           Int      @default(50)
+  /// The smallest online payment the shop takes, in its own currency (gateways refuse tiny amounts).
+  payMinimum           Decimal  @default(10) @db.Decimal(12, 2)
+  /// The admin may record money received outside the website (cash, bank, bKash to the shop's number) against an invoice number.
+  manualPayments       Boolean  @default(false)
+  /// The shop's own accounts customers can send money to: [{ id, type, title, number, holder, details }] (lib/payAccounts.ts).
+  payAccounts          Json     @default("[]")
+  /// Customers may choose cash on delivery: the order reaches the shop unpaid and is paid in cash when it is delivered.
+  cashOnDelivery       Boolean  @default(false)
   updatedAt            DateTime @updatedAt
 }
 
@@ -360,6 +383,8 @@ model Color {
 
 model DoorDesign {
   id                  Int      @id @default(autoincrement())
+  /// The photo or design file an uploaded carving was made from, kept for the order it belongs to.
+  sourceUrl           String?
   key                 String   @unique // frontend renderer key (royal, lotus...) or "custom"
   nameEn              String
   nameBn              String
@@ -497,6 +522,12 @@ model Estimate {
   payments         EstimatePayment[]
   usages           StockUsage[]
   confirmedAt      DateTime?
+  /// True from the moment a website order is placed until its first online payment lands: the shop does not see it before then.
+  payFirst         Boolean          @default(false)
+  /// The customer chose to pay in cash when the door is delivered.
+  cashOnDelivery   Boolean          @default(false)
+  /// The wastage this order was worked out with (Settings has the default; the shop may change it per order).
+  wastagePercent   Decimal?         @db.Decimal(6, 2)
   /// "CUSTOMER" (accepted on their own page) or "SHOP" (confirmed for them after they agreed by phone).
   confirmedBy      String?
   createdAt        DateTime         @default(now())
@@ -572,14 +603,44 @@ model Notification {
 }
 
 model EstimatePayment {
-  id         Int           @id @default(autoincrement())
-  estimateId Int
-  estimate   Estimate      @relation(fields: [estimateId], references: [id], onDelete: Cascade)
-  amount     Decimal       @db.Decimal(14, 2)
-  method     PaymentMethod @default(CASH)
-  paidAt     DateTime      @default(now())
-  note       String?
-  createdAt  DateTime      @default(now())
+  id           Int           @id @default(autoincrement())
+  estimateId   Int
+  estimate     Estimate      @relation(fields: [estimateId], references: [id], onDelete: Cascade)
+  amount       Decimal       @db.Decimal(14, 2)
+  method       PaymentMethod @default(CASH)
+  paidAt       DateTime      @default(now())
+  note         String?
+  /// Non-null when paid via an online gateway (shurjopay / paypal / razorpay).
+  gatewayName  String?
+  /// Transaction / order reference returned by the gateway.
+  gatewayRef   String?
+  /// "PENDING" | "PAID" | "FAILED" — only set for online payments.
+  gatewayStatus String?
+  createdAt    DateTime      @default(now())
+
+  @@index([gatewayStatus])
+}
+
+// ================= PAYMENT GATEWAYS =================
+
+/// One row per supported gateway; seeded on first migration.
+model PaymentGateway {
+  id          String   @id  // "shurjopay" | "paypal" | "razorpay"
+  displayName String
+  enabled     Boolean  @default(false)
+  sandbox     Boolean  @default(true)
+  keyId       String?
+  keySecret   String?
+  /// Currency the gateway charges in. Prices are in taka, so anything but BDT is converted.
+  currency    String   @default("BDT")
+  /// Taka per one unit of `currency` (e.g. 120 for USD). Charged = taka / bdtPerUnit.
+  bdtPerUnit  Decimal  @default(1) @db.Decimal(12, 4)
+  /// ISO 3166-1 alpha-2 country codes this gateway is offered in; empty = worldwide.
+  countries   String[]
+  sortOrder   Int      @default(0)
+  /// When its server stopped answering; null when it is fine. Customers are not offered it meanwhile.
+  downSince   DateTime?
+  updatedAt   DateTime @updatedAt
 }
 
 // ================= WEBSITE =================

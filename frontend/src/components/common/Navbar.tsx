@@ -17,6 +17,7 @@ import bn from "../../messages/bn.json";
 import { useLanguage } from "../../context/LanguageContext";
 import { isAdminRole, useAuth } from "../../context/AuthContext";
 import { badgeText, useUnread } from "../../lib/useUnread";
+import { money, shopName } from "@/lib/shop";
 
 
 
@@ -183,6 +184,7 @@ className="
 mx-auto
 flex
 max-w-7xl
+2xl:max-w-[1440px]
 items-center
 justify-between
 px-4
@@ -193,13 +195,14 @@ py-3
 
 {/* LOGO */}
 
-<Link href="/">
+{/* shrink-0: with a customer signed in the row is full (Pay, Dashboard, Logout), and without it the logo was the thing that gave way */}
+<Link href="/" className="shrink-0">
 
 <Image
 
 src={Logo}
 
-alt="SAS DOOR"
+alt={shopName()}
 
 width={150}
 
@@ -210,6 +213,8 @@ priority
 className="
 h-12
 w-auto
+max-w-none
+shrink-0
 lg:h-14
 "
 
@@ -456,6 +461,15 @@ hydrated && isAuthenticated
 ?
 
 <>
+
+{unread.payDue>0&&(
+<Link
+href="/dashboard/orders?pay=1"
+className="rounded-md bg-[#e58d28] px-4 py-2 text-sm font-semibold whitespace-nowrap shrink-0 text-white"
+>
+{language==="en"?"Pay":"পে করুন"} {money(unread.payDue)}
+</Link>
+)}
 
 <Link
 

@@ -1,16 +1,18 @@
 import type { Metadata } from "next";
+import { getShopServer } from "@/lib/shopServer";
 
-export const metadata: Metadata = {
-  title: "Privacy Policy — SAS DOOR",
-  description: "How SAS DOOR collects, uses and protects the information you share with us.",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const { name } = await getShopServer();
+  return { title: "Privacy Policy", description: `How ${name} collects, uses and protects the information you share with us.` };
+}
 
 /**
  * The footer has always linked here; the page never existed, so both links 404'd.
  * This is a plain, honest baseline describing what the site actually does - a visit
  * booking form, an account, and a design request. Have it checked before you rely on it.
  */
-export default function PrivacyPage() {
+export default async function PrivacyPage() {
+  const { name } = await getShopServer();
   return (
     <main className="mx-auto max-w-3xl px-6 py-16">
       <h1 className="text-3xl font-semibold text-[#1f1712]">Privacy Policy</h1>
@@ -29,7 +31,7 @@ export default function PrivacyPage() {
 
         <section>
           <h2 className="mb-2 text-lg font-semibold text-[#1f1712]">Your account</h2>
-          <p>If you create an account, your password is stored only in encrypted form — nobody at SAS DOOR can read it. Your order history is shown to you only after we have confirmed your phone number belongs to you.</p>
+          <p>If you create an account, your password is stored only in encrypted form — nobody at {name} can read it. Your order history is shown to you only after we have confirmed your phone number belongs to you.</p>
         </section>
 
         <section>

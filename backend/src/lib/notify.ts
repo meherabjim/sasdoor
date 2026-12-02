@@ -28,7 +28,7 @@ const gateway = () => {
     method: (process.env.SMS_METHOD ?? "GET").toUpperCase() === "POST" ? "POST" : "GET",
     toParam: process.env.SMS_TO_PARAM ?? "to",
     textParam: process.env.SMS_TEXT_PARAM ?? "message",
-    /** e.g. api_key=xxxxx&senderid=SASDOOR — copied straight from your provider's docs. */
+    /** e.g. api_key=xxxxx&senderid=YOURSHOP — copied straight from your provider's docs. */
     extra: process.env.SMS_EXTRA ?? "",
   };
 };
@@ -40,8 +40,16 @@ export const smsConfigured = () => !!gateway();
  * Write the message. Returns the row id so the caller can send the text afterwards.
  * Runs inside the caller's transaction: if the order fails to save, so does the message.
  */
+/** Messages are written with {shop} where the company name goes: whatever the shop is called today. */
+async function withShop(db: Tx, text: string) {
+  if (!text.includes("{shop}")) return text;
+  const s = await db.setting.findUnique({ where: { id: 1 }, select: { companyName: true } });
+  return text.split("{shop}").join(s?.companyName || "Shop");
+}
+
 export async function notify(tx: Tx, customerId: number, estimateId: number | null, m: Message) {
-  const row = await tx.notification.create({ data: { customerId, estimateId, ...m } });
+  const data = { ...m, bodyEn: await withShop(tx, m.bodyEn), bodyBn: await withShop(tx, m.bodyBn) };
+  const row = await tx.notification.create({ data: { customerId, estimateId, ...data } });
   return row.id;
 }
 
@@ -55,6 +63,7 @@ export async function sendSms(db: Tx, notificationId: number, phone: string | nu
   const g = gateway();
   if (!g || !phone) return;
   try {
+    text = await withShop(db, text);
     const params = new URLSearchParams(g.extra);
     params.set(g.toParam, phone);
     params.set(g.textParam, text);
@@ -74,34 +83,44 @@ export async function sendSms(db: Tx, notificationId: number, phone: string | nu
 export const MSG = {
   quoted: (no: string, total: string): Message => ({
     titleEn: "Your final price is ready", titleBn: "আপনার চূড়ান্ত দাম এসেছে",
-    bodyEn: `SAS DOOR: we have priced the carving on ${no}. Total ${total}. Open your account to accept and place the order.`,
-    bodyBn: `SAS DOOR: ${no} এর নকশার দাম বসানো হয়েছে। মোট ${total}। অ্যাকাউন্টে গিয়ে অর্ডার করুন।`,
+    bodyEn: `{shop}: we have priced the carving on ${no}. Total ${total}. Open your account to accept and place the order.`,
+    bodyBn: `{shop}: ${no} এর নকশার দাম বসানো হয়েছে। মোট ${total}। অ্যাকাউন্টে গিয়ে অর্ডার করুন।`,
+  }),
+  paymentReceived: (no: string, amount: string): Message => ({
+    titleEn: "Payment received", titleBn: "পেমেন্ট পেয়েছি",
+    bodyEn: `{shop}: we have received ${amount} for ${no}. Thank you.`,
+    bodyBn: `{shop}: ${no}-এর জন্য ${amount} পেয়েছি। ধন্যবাদ।`,
+  }),
+  paymentRejected: (no: string, amount: string): Message => ({
+    titleEn: "Payment not found", titleBn: "পেমেন্ট পাওয়া যায়নি",
+    bodyEn: `{shop}: we could not find the ${amount} you sent for ${no}. Please check the transaction ID, or call us.`,
+    bodyBn: `{shop}: ${no}-এর জন্য পাঠানো ${amount} আমরা খুঁজে পাইনি। Transaction ID দেখে নিন, বা আমাদের ফোন করুন।`,
   }),
   confirmed: (no: string): Message => ({
     titleEn: "Order confirmed", titleBn: "অর্ডার কনফার্ম",
-    bodyEn: `SAS DOOR: your order ${no} is confirmed and the work has been given out. You can follow it in your account.`,
-    bodyBn: `SAS DOOR: আপনার অর্ডার ${no} কনফার্ম হয়েছে, কাজ ভাগ করে দেওয়া হয়েছে। অ্যাকাউন্টে অগ্রগতি দেখতে পারবেন।`,
+    bodyEn: `{shop}: your order ${no} is confirmed and the work has been given out. You can follow it in your account.`,
+    bodyBn: `{shop}: আপনার অর্ডার ${no} কনফার্ম হয়েছে, কাজ ভাগ করে দেওয়া হয়েছে। অ্যাকাউন্টে অগ্রগতি দেখতে পারবেন।`,
   }),
   /** The shop made it an order for the customer - they agreed by phone or in person. */
   confirmedByShop: (no: string): Message => ({
     titleEn: "Order confirmed by the shop", titleBn: "দোকান অর্ডার কনফার্ম করেছে",
-    bodyEn: `SAS DOOR: as you agreed with us, we have confirmed your order ${no} for you and the work has been given out. You can follow it in your account.`,
-    bodyBn: `SAS DOOR: আপনার সাথে কথা অনুযায়ী আমরা আপনার অর্ডার ${no} কনফার্ম করে দিয়েছি, কাজ ভাগ করে দেওয়া হয়েছে। অ্যাকাউন্টে অগ্রগতি দেখতে পারবেন।`,
+    bodyEn: `{shop}: as you agreed with us, we have confirmed your order ${no} for you and the work has been given out. You can follow it in your account.`,
+    bodyBn: `{shop}: আপনার সাথে কথা অনুযায়ী আমরা আপনার অর্ডার ${no} কনফার্ম করে দিয়েছি, কাজ ভাগ করে দেওয়া হয়েছে। অ্যাকাউন্টে অগ্রগতি দেখতে পারবেন।`,
   }),
   jobDone: (no: string, job: string, jobBn: string): Message => ({
     titleEn: `${job} finished`, titleBn: `${jobBn} শেষ`,
-    bodyEn: `SAS DOOR: ${job} on your door ${no} is finished.`,
-    bodyBn: `SAS DOOR: আপনার দরজা ${no} এর ${jobBn} শেষ হয়েছে।`,
+    bodyEn: `{shop}: ${job} on your door ${no} is finished.`,
+    bodyBn: `{shop}: আপনার দরজা ${no} এর ${jobBn} শেষ হয়েছে।`,
   }),
   ready: (no: string): Message => ({
     titleEn: "Your door is ready", titleBn: "আপনার দরজা রেডি",
-    bodyEn: `SAS DOOR: your door ${no} is ready. We will contact you about delivery.`,
-    bodyBn: `SAS DOOR: আপনার দরজা ${no} রেডি হয়ে গেছে। ডেলিভারির জন্য আমরা যোগাযোগ করব।`,
+    bodyEn: `{shop}: your door ${no} is ready. We will contact you about delivery.`,
+    bodyBn: `{shop}: আপনার দরজা ${no} রেডি হয়ে গেছে। ডেলিভারির জন্য আমরা যোগাযোগ করব।`,
   }),
   delivered: (no: string): Message => ({
     titleEn: "Delivered", titleBn: "ডেলিভারি হয়েছে",
-    bodyEn: `SAS DOOR: your door ${no} has been delivered. Thank you.`,
-    bodyBn: `SAS DOOR: আপনার দরজা ${no} ডেলিভারি হয়েছে। ধন্যবাদ।`,
+    bodyEn: `{shop}: your door ${no} has been delivered. Thank you.`,
+    bodyBn: `{shop}: আপনার দরজা ${no} ডেলিভারি হয়েছে। ধন্যবাদ।`,
   }),
 };
 
@@ -110,6 +129,6 @@ export const MSG = {
    SMS_METHOD=GET
    SMS_TO_PARAM=to
    SMS_TEXT_PARAM=message
-   SMS_EXTRA=api_key=YOURKEY&senderid=SASDOOR
+   SMS_EXTRA=api_key=YOURKEY&senderid=YOURSHOP
    Leave SMS_URL out and nothing is sent; the messages still reach the customer's page.
 ------------------------------------------------------------------------------------ */

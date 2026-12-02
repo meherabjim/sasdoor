@@ -90,6 +90,8 @@ export function EstimatesList({ reloadKey = 0, initialSource = "", initialQuery 
                 {/* A website order nobody in the shop has opened yet - the same ones counted on the Orders link. */}
                 {scope === "orders" && e.source === "WEBSITE" && !e.adminSeenAt && <span className="ml-2"><Badge tone="green">New</Badge></span>}
                 {e.needsQuote && <span className="ml-2"><Badge tone="amber">Needs a price</Badge></span>}
+                {e.cashOnDelivery && <span className="ml-2"><Badge tone="amber">Cash on delivery</Badge></span>}
+                {e.payFirst && <span className="ml-2"><Badge tone="amber">Awaiting payment</Badge></span>}
               </Td>
               <Td>{fmtDate(e.createdAt)}</Td>
               <Td><div className="font-medium">{e.customer.name}</div><div className="text-xs text-[#9a8b7e]">{e.customer.phone}</div></Td>
@@ -172,14 +174,18 @@ export function EstimatesList({ reloadKey = 0, initialSource = "", initialQuery 
 function ConvertModal({ est, onClose, onDone }: { est: any | null; onClose: () => void; onDone: () => void }) {
   const [p, setP] = useState({ amount: "", method: "CASH" });
   const { busy, run } = useAction();
+  const perm = useLoad<{ manualPayments: boolean }>("/api/admin/settings");
   if (!est) return null;
+  const byHand = !!perm.data?.manualPayments;
+  // no order without money: already paid, cash on delivery, or an amount taken now
+  const covered = num(est.paidAmount) > 0 || !!est.cashOnDelivery;
   const due = num(est.grandTotal) - num(est.paidAmount) - num(p.amount);
   const submit = async (ev: React.FormEvent) => {
     ev.preventDefault();
     const ok = await run(async () => {
-      const r = await api.patch(`/api/admin/estimates/${est.id}/status`, { status: "CONFIRMED" });
+      // the money first: the order is refused without it
       if (num(p.amount) > 0) await api.post(`/api/admin/estimates/${est.id}/payments`, { amount: num(p.amount), method: p.method, note: "Advance on order" });
-      return r;
+      return api.patch(`/api/admin/estimates/${est.id}/status`, { status: "CONFIRMED" });
     }, `${est.estimateNo} is now an order — you will find it in Orders`);
     // Stay on the list: the row moves off it by itself and the message says where it went.
     // Jumping into the order straight away was one screen nobody had asked for.
@@ -193,16 +199,17 @@ function ConvertModal({ est, onClose, onDone }: { est: any | null; onClose: () =
             ? <>{est.customer.name} ({est.customer.phone}) agreed to the price you sent. Confirming makes it an order: wood leaves stock, the work is given out, and it moves to Orders.</>
             : <>{est.customer.name} ({est.customer.phone}) liked this design. Confirming deducts wood from stock.</>}
         </p>
-        <div className="grid gap-3 sm:grid-cols-2">
+        {byHand && <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Paid now (advance)"><Input id="c-amt" type="number" min={0} max={num(est.grandTotal) - num(est.paidAmount)} value={p.amount} onChange={(e) => setP({ ...p, amount: e.target.value })} /></Field>
           <Field label="Method"><Select id="c-met" value={p.method} onChange={(e) => setP({ ...p, method: e.target.value })}>{METHODS.filter(([k]) => k !== "LC").map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select></Field>
-        </div>
+        </div>}
+        {!covered && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{byHand ? "Enter the amount received, or take it online. No order without a payment." : "Admin permission is off: take the payment online, as your payment rule asks."}</p>}
         <div className="grid grid-cols-3 overflow-hidden rounded-xl border border-[#e8e0d6] text-center">
           <div className="p-3"><div className="text-xs text-[#7a6a5d]">Total</div><div className="font-mono font-semibold">{tk(est.grandTotal)}</div></div>
           <div className="border-x border-[#e8e0d6] p-3"><div className="text-xs text-[#7a6a5d]">Paid</div><div className="font-mono font-semibold text-emerald-700">{tk(num(est.paidAmount) + num(p.amount))}</div></div>
           <div className="bg-[#1f1712] p-3 text-white"><div className="text-xs text-[#c9b9a8]">Due</div><div className="font-mono font-semibold text-[#e2b35c]">{tk(due)}</div></div>
         </div>
-        <div className="flex justify-end gap-2"><Button type="button" variant="ghost" onClick={onClose}>Cancel</Button><Button busy={busy} disabled={due < 0}>Confirm order</Button></div>
+        <div className="flex justify-end gap-2"><Button type="button" variant="ghost" onClick={onClose}>Cancel</Button><Link href={`/admin/door/estimates/${est.id}?pay=1`} className="rounded-lg border border-[#e0d6ca] px-4 py-2 text-sm font-medium text-[#1f1712] hover:bg-[#faf7f3]">Online payment</Link><Button busy={busy} disabled={due < 0 || !perm.data || (!covered && !(byHand && num(p.amount) > 0))}>Confirm order</Button></div>
       </form>
     </Modal>
   );
@@ -220,6 +227,8 @@ function ConvertModal({ est, onClose, onDone }: { est: any | null; onClose: () =
  */
 function ReviewModal({ est, onClose, onDone }: { est: any | null; onClose: () => void; onDone: () => void }) {
   const [p, setP] = useState({ carving: "", labour: "", workers: "", days: "", note: "", keep: false });
+  /** The request's wastage %, which the shop may change while pricing it. Empty keeps it as it is. */
+  const [waste, setWaste] = useState("");
   const { busy, run } = useAction();
   const full = useLoad<any>(est ? `/api/admin/estimates/${est.id}` : null);
 
@@ -245,7 +254,12 @@ function ReviewModal({ est, onClose, onDone }: { est: any | null; onClose: () =>
     setP({ ...fromEstimate(), note: "", keep: false });
   }
   if (!est) return null;
-  const settled = lines.filter((l) => !l.name.endsWith("(estimate)"));
+  const settledRaw = lines.filter((l) => !l.name.endsWith("(estimate)"));
+  // the wood line follows a changed wastage, at the wood price already on the sheet
+  const wasteNow = e ? (e.wastagePercent != null ? num(e.wastagePercent) : (num(e.doorCft) + num(e.frameCft) > 0 ? (num(e.totalCft) / (num(e.doorCft) + num(e.frameCft)) - 1) * 100 : 0)) : 0;
+  const wasteNew = waste.trim() !== "" && num(waste) >= 0 && num(waste) <= 100 ? num(waste) : null;
+  const newCft = e && wasteNew !== null ? Math.round((num(e.doorCft) + num(e.frameCft)) * (1 + wasteNew / 100) * 100) / 100 : null;
+  const settled = settledRaw.map((l) => (newCft !== null && l.type === "WOOD" ? { ...l, name: l.name.replace(/\([\d.]+ CFT\)/, `(${newCft} CFT)`), sell: Math.round(newCft * num(l.unitSell) * 100) / 100 } : l));
   const settledTotal = settled.reduce((a, l) => a + num(l.sell), 0);
   const carving = num(p.carving), labour = num(p.labour);
   const newTotal = settledTotal + carving + labour;
@@ -255,6 +269,7 @@ function ReviewModal({ est, onClose, onDone }: { est: any | null; onClose: () =>
     ev.preventDefault();
     const okd = await run(() => api.post(`/api/admin/estimates/${est.id}/quote`, {
       carving, labour, workers: num(p.workers), days: num(p.days), note: p.note || null, keepInGallery: p.keep,
+      ...(wasteNew !== null ? { wastagePercent: wasteNew } : {}),
     }));
     if (okd) { setP({ carving: "", labour: "", workers: "", days: "", note: "", keep: false }); onDone(); }
   };
@@ -290,6 +305,11 @@ function ReviewModal({ est, onClose, onDone }: { est: any | null; onClose: () =>
                   ))}
                   <div className="mt-1 flex justify-between border-t border-[#efe8df] pt-1.5 font-semibold"><span>Subtotal</span><span className="font-mono">{tk(settledTotal)}</span></div>
                 </div>
+                <label className="flex flex-wrap items-center gap-2 border-t border-[#efe8df] px-3 py-2 text-sm text-[#4a3d33]">
+                  Wastage
+                  <span className="w-20"><Input type="number" min={0} max={100} step={0.5} value={waste} placeholder={String(+wasteNow.toFixed(1))} onChange={(ev) => setWaste(ev.target.value)} aria-label="Wastage percent for this door" /></span>
+                  % <span className="text-xs text-[#9a8b7e]">{wasteNew !== null ? `was ${+wasteNow.toFixed(1)}%: the wood line above follows it` : "Change it if this door needs more or less"}</span>
+                </label>
               </div>
 
               <div className="grid gap-3 sm:grid-cols-2">

@@ -5,6 +5,7 @@ import { useState } from "react";
 import { Plus, Pencil, Trash2, HardHat } from "lucide-react";
 import { api } from "@/lib/erp";
 import { Badge, Button, ErrorBox, Field, Input, Loading, Modal, PageHeader, Select, Table, Td, Textarea, Toggle, useAction, useConfirm, useLoad } from "@/components/erp/ui";
+import { PHONE_PATTERN } from "@/lib/phone";
 
 /**
  * The people in the workshop, and what each of them has on right now.
@@ -95,7 +96,7 @@ export default function WorkersPage() {
           <form onSubmit={save} className="space-y-4">
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Name"><Input id="wk-name" required value={edit.name} onChange={(x) => setEdit({ ...edit, name: x.target.value })} /></Field>
-              <Field label="Phone"><Input id="wk-phone" pattern="01[0-9]{9}" value={edit.phone} onChange={(x) => setEdit({ ...edit, phone: x.target.value })} /></Field>
+              <Field label="Phone"><Input id="wk-phone" pattern={PHONE_PATTERN} value={edit.phone} onChange={(x) => setEdit({ ...edit, phone: x.target.value })} /></Field>
             </div>
             <Field label="What he does" hint="Only for finding the right man quickly — it does not stop you putting him on anything">
               <Select id="wk-skill" value={edit.skill} onChange={(x) => setEdit({ ...edit, skill: x.target.value })}>

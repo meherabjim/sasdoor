@@ -48,16 +48,6 @@ export default function PurchasePage() {
   }, [f, qty]);
   const overpaid = own ? 0 : Math.max(0, num(f.paidAmount) - m.total);
 
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => {
-    if (!f.woodTypeId || !qty || !num(f.pricePerCft)) { setPreview(null); return; }
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => {
-      api.post("/api/admin/purchases/preview", body()).then((r) => setPreview(r.data)).catch(() => setPreview(null));
-    }, 350);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [f.woodTypeId, qty, f.pricePerCft, f.transportCost, f.otherCost, f.paidAmount]);
-
   const body = () => ({
     isOpeningStock: f.isOpeningStock, supplierId: f.isOpeningStock ? (f.supplierId ? Number(f.supplierId) : null) : Number(f.supplierId), woodTypeId: Number(f.woodTypeId),
     // Imported wood travels on an LC, local wood on an invoice — send only the one that applies.
@@ -69,6 +59,17 @@ export default function PurchasePage() {
     extraAsAdvance: own ? false : parkExtra,
     paymentMethod: !own && num(f.paidAmount) > 0 ? f.paymentMethod : null, note: f.note || null,
   });
+
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    if (!f.woodTypeId || !qty || !num(f.pricePerCft)) { setPreview(null); return; }
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => {
+      api.post("/api/admin/purchases/preview", body()).then((r) => setPreview(r.data)).catch(() => setPreview(null));
+    }, 350);
+    return () => { if (timer.current) clearTimeout(timer.current); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [f.woodTypeId, qty, f.pricePerCft, f.transportCost, f.otherCost, f.paidAmount]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();

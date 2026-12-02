@@ -25,9 +25,30 @@ function restore(target: any, source: any) {
   }
 }
 
+/** The name the built-in text was written with. Whatever the shop is called replaces it. */
+const BUILT_IN_NAME = /SAS ?DOOR|SAS Door/gi;
+function rename(obj: Record<string, unknown>, name: string) {
+  for (const k of Object.keys(obj)) {
+    const v = obj[k];
+    if (v && typeof v === "object") rename(v as Record<string, unknown>, name);
+    else if (typeof v === "string") obj[k] = v.replace(BUILT_IN_NAME, name);
+  }
+}
+
+/** Company details from Settings → Company, laid over the built-in text before the admin's own edits. */
+export type ShopText = { name?: string | null; address?: string | null };
+
 /** Apply admin overrides onto the shared message objects and image objects */
-export function applyContent(items: ContentItem[]) {
+export function applyContent(items: ContentItem[], shop: ShopText = {}) {
   restore(en, DEFAULT_EN); restore(bn, DEFAULT_BN);
+  const name = shop.name?.trim();
+  if (name) { rename(en, name); rename(bn, name); }
+  const address = shop.address?.trim();
+  if (address) {
+    // the shop's own address instead of the sample one; a second line (factory…) only if the admin writes one
+    en.footer.office = address; bn.footer.office = address;
+    en.footer.factory = ""; bn.footer.factory = "";
+  }
   Object.entries(SITE_ASSETS).forEach(([k, v]) => (v.img.src = ORIGINAL_SRC[k]));
   for (const it of items) {
     if (it.page === CT.TEXT) {

@@ -7,10 +7,13 @@ import { useLanguage } from "@/context/LanguageContext";
 import { apiRequest } from "@/lib/api";
 import { DoorPreview, designSvgSettled, toneOf, useDesignSvg } from "@/components/erp/DoorPreview";
 import { ContactShop, OrderJourney, useShop } from "@/components/dashboard/Journey";
+import { PayNowModal } from "@/components/dashboard/PayNow";
+import { shopTz, useShopTimeZone } from "@/lib/shopTime";
+import { money, shopName, useShop as useShopInfo } from "@/lib/shop";
 
 export const num = (v: unknown) => Number(v ?? 0) || 0;
-export const tk = (v: unknown) => `৳${Math.round(num(v)).toLocaleString("en-IN")}`;
-export const date = (v: string) => new Date(v).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+export const tk = (v: unknown) => money(num(v));
+export const date = (v: string) => new Date(v).toLocaleDateString("en-GB", { timeZone: shopTz(), day: "2-digit", month: "short", year: "numeric" });
 
 export const STATUS: Record<string, [string, string, string]> = {
   NEW: ["Request received", "রিকোয়েস্ট পেয়েছি", "bg-sky-50 text-sky-700"],
@@ -22,6 +25,14 @@ export const STATUS: Record<string, [string, string, string]> = {
 };
 
 export const ORDERED = ["CONFIRMED", "IN_PRODUCTION", "READY", "DELIVERED", "COMPLETED"];
+
+/**
+ * The same rule the server applies: anything still open can take a payment while something is due,
+ * and so can a price the customer has said yes to that is waiting for its payment (QUOTED + payFirst).
+ */
+export const canPay = (e: { status: string; due: unknown; needsQuote?: boolean; payFirst?: boolean }) =>
+  (["NEW", "CONFIRMED", "IN_PRODUCTION", "READY", "DELIVERED"].includes(e.status) || (e.status === "QUOTED" && !!e.payFirst))
+  && num(e.due) > 0 && !(e.needsQuote && e.status === "NEW");
 
 /** One call, one shape, used by both screens in the account. */
 export const useMyEstimates = () => {
@@ -77,16 +88,35 @@ export function MyOrders() {
   const { language } = useLanguage();
   const L = (e: string, b: string) => (language === "en" ? e : b);
   const { list, err, setErr, load } = useMyEstimates();
+  useShopTimeZone(); // dates are drawn again in the shop's zone once it has loaded
   const [busy, setBusy] = useState(0);
   const [sheet, setSheet] = useState<any | null>(null);
+  const [paying, setPaying] = useState<any | null>(null);
   const shop = useShop();
+  const info = useShopInfo();
 
-  /** Accept the price the shop sent back. This is the moment it becomes a real order. */
+  // Back from a gateway: say how it went. "?pay=1" (the header's Pay button) opens the first unpaid order.
+  const [result] = useState(() => (typeof window === "undefined" ? "" : new URLSearchParams(window.location.search).get("payment") ?? ""));
+  const [placed] = useState(() => (typeof window === "undefined" ? "" : new URLSearchParams(window.location.search).get("placed") ?? ""));
+  const placedRow = placed ? list?.find((e) => e.estimateNo === placed) : undefined;
+  const [autoPay, setAutoPay] = useState(() => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("pay") === "1");
+  if (autoPay && list) {
+    setAutoPay(false);
+    const first = list.find(canPay);
+    if (first) setPaying(first);
+  }
+
+  /**
+   * Accept the price the shop sent back. With online payment on, the order is placed by paying
+   * for it in full, so the payment box opens straight away; without it, the yes is the order.
+   */
   const accept = async (id: number) => {
     setBusy(id); setErr("");
     try {
-      await apiRequest(`/api/public/my/estimates/${id}/accept`, { method: "POST" });
+      const r = await apiRequest<{ data: { payFirst?: boolean } }>(`/api/public/my/estimates/${id}/accept`, { method: "POST" });
       load();
+      const row = list?.find((x) => x.id === id);
+      if (r.data?.payFirst && row) setPaying({ ...row, payFirst: true });
     } catch (e) { setErr(e instanceof Error ? e.message : "Error"); } finally { setBusy(0); }
   };
 
@@ -110,6 +140,25 @@ export function MyOrders() {
   return (
     <>
       {err && <p className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-700">{err}</p>}
+      {!result && placedRow && (
+        <p className={`mt-3 rounded-lg p-3 text-sm ${placedRow.payFirst ? "bg-amber-50 text-amber-900" : "bg-emerald-50 text-emerald-800"}`}>
+          {placedRow.payFirst
+            ? L(`Order ${placed} is saved. Pay it below and it goes to the shop.`, `অর্ডার ${placed} সেভ হয়েছে। নিচে পে করলেই দোকানে চলে যাবে।`)
+            : num(placedRow.paidAmount) > 0
+            ? L(`Payment received for ${placed}. It is with the shop now.`, `${placed}-এর পেমেন্ট পেয়েছি। অর্ডারটা এখন দোকানে।`)
+            : placedRow.needsQuote
+            ? L(`Request ${placed} sent. We will send you the final price for your carving here.`, `রিকোয়েস্ট ${placed} পাঠানো হয়েছে। আপনার নকশার চূড়ান্ত দাম এখানে পাঠাব।`)
+            : L(`Order ${placed} sent to the shop.`, `অর্ডার ${placed} দোকানে পাঠানো হয়েছে।`)}
+        </p>
+      )}
+      {result && (
+        <p className={`mt-3 rounded-lg p-3 text-sm ${result === "success" ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-900"}`}>
+          {result === "success" ? L("Payment received. Thank you.", "পেমেন্ট পেয়েছি। ধন্যবাদ।")
+            : result === "cancelled" ? L("You cancelled the payment. Nothing was charged.", "আপনি পেমেন্ট বাতিল করেছেন। কিছু কাটা হয়নি।")
+            : result === "review" ? L("Your payment went through but the amount needs a check. The shop will confirm it with you.", "পেমেন্ট হয়েছে, তবে অঙ্কটা মিলিয়ে দেখতে হবে। দোকান আপনাকে জানাবে।")
+            : L("The payment did not go through. Nothing was added to your order. Please try again.", "পেমেন্ট হয়নি। অর্ডারে কিছু যোগ হয়নি। আবার চেষ্টা করুন।")}
+        </p>
+      )}
       {list === null ? <p className="mt-4 text-sm text-[#8a6f5a]">{L("Loading...", "লোড হচ্ছে...")}</p> : list.length === 0 ? (
         <div className="mt-4 rounded-lg border border-dashed border-[#d9be9b] p-8 text-center text-[#6d5442]">
           {L("No orders yet.", "এখনো কোনো অর্ডার নেই।")} <Link href="/design" className="font-semibold text-[#9b5528] underline">{L("Design your door", "দরজা ডিজাইন করুন")}</Link>
@@ -117,7 +166,7 @@ export function MyOrders() {
       ) : (
         <div className="mt-4 space-y-4">
           {list.map((e) => {
-            const st = STATUS[e.status] ?? STATUS.NEW;
+            const st = e.payFirst ? (["Awaiting payment", "পেমেন্টের অপেক্ষায়", "bg-amber-50 text-amber-800"] as [string, string, string]) : STATUS[e.status] ?? STATUS.NEW;
             return (
               <article key={e.id} className="grid gap-5 rounded-xl border border-[#e3c8a7] p-4 sm:grid-cols-[140px_1fr]">
                 <div className="rounded-md bg-[#f5e8d7] p-2"><OrderDoor e={e} /></div>
@@ -151,13 +200,25 @@ export function MyOrders() {
                          "আপনার নিজের নকশাটার চূড়ান্ত দাম আমরা বের করছি। এখানে বাকি সবই আমাদের বাঁধা দাম।")}
                     </p>
                   )}
+                  {e.payFirst && (
+                    <p className="mt-3 rounded-md bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900">
+                      {info.payRule === "PERCENT"
+                        ? L(`Your order is saved but the shop has not received it yet. It goes to the shop as soon as you pay a ${info.payPercent}% advance (${tk(Math.round(Number(e.grandTotal) * info.payPercent) / 100)}) online. The rest can be paid later.`,
+                            `আপনার অর্ডার সেভ আছে, কিন্তু দোকান এখনো পায়নি। অনলাইনে ${info.payPercent}% অগ্রিম (${tk(Math.round(Number(e.grandTotal) * info.payPercent) / 100)}) দিলেই দোকানে চলে যাবে। বাকিটা পরে দিলেও চলবে।`)
+                        : info.payRule === "ANY"
+                        ? L(`Your order is saved but the shop has not received it yet. Pay any amount online (from ${tk(info.payMinimum)}) and it goes to the shop. The rest can be paid later.`,
+                            `আপনার অর্ডার সেভ আছে, কিন্তু দোকান এখনো পায়নি। অনলাইনে যেকোনো অঙ্ক (অন্তত ${tk(info.payMinimum)}) পে করলেই দোকানে চলে যাবে। বাকিটা পরে দিলেও চলবে।`)
+                        : L("Your order is saved but the shop has not received it yet. It goes to the shop as soon as you pay the full price online.",
+                            "আপনার অর্ডার সেভ আছে, কিন্তু দোকান এখনো পায়নি। অনলাইনে পুরো টাকা পে করলেই দোকানে চলে যাবে।")}
+                    </p>
+                  )}
                   {e.status === "NEW" && (
                     <button type="button" disabled={busy === e.id} onClick={() => decline(e.id)}
                       className="mt-2 text-sm font-semibold text-[#9b5528] underline underline-offset-2 disabled:opacity-60">
                       {L("Cancel this request", "রিকোয়েস্টটা বাতিল করুন")}
                     </button>
                   )}
-                  {e.status === "QUOTED" && (
+                  {e.status === "QUOTED" && !e.payFirst && (
                     <div className="mt-3 rounded-md bg-amber-50 px-3 py-2.5 text-sm text-amber-900">
                       <p className="font-semibold">{L("This is the final price.", "এটাই চূড়ান্ত দাম।")}</p>
                       <p className="mt-0.5 text-xs leading-5">
@@ -210,6 +271,22 @@ export function MyOrders() {
                     <div className="rounded-md bg-[#faf3ea] p-2"><div className="text-xs text-[#8a6f5a]">{L("Paid", "দিয়েছেন")}</div><b className="text-emerald-700">{tk(e.paidAmount)}</b></div>
                     <div className="rounded-md bg-[#faf3ea] p-2"><div className="text-xs text-[#8a6f5a]">{L("Due", "বাকি")}</div><b className={num(e.due) > 0 ? "text-red-600" : "text-emerald-700"}>{tk(e.due)}</b></div>
                   </div>
+                  {/* money they sent to the shop's own account, waiting for the shop to check it */}
+                  {(e.claims ?? []).map((c: { amount: unknown; ref: string | null }, i: number) => (
+                    <p key={i} className="mt-2 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-900">{L(`${tk(c.amount)} sent (Transaction ID ${c.ref ?? ""}). The shop is checking it.`, `${tk(c.amount)} পাঠিয়েছেন (Transaction ID ${c.ref ?? ""})। দোকান দেখে কনফার্ম করবে।`)}</p>
+                  ))}
+                  {e.cashOnDelivery && num(e.due) > 0 && (
+                    <p className="mt-2 rounded-md bg-emerald-50 px-3 py-2 text-xs text-emerald-900">{L(`Cash on delivery: pay ${tk(e.due)} in cash when your door arrives. You can also pay online below.`, `ক্যাশ অন ডেলিভারি: দরজা আসলে ${tk(e.due)} ক্যাশ দিন। চাইলে নিচে অনলাইনেও দিতে পারেন।`)}</p>
+                  )}
+                  {/* Pay Now button — only shown when there is an outstanding balance and the order is active */}
+                  {canPay(e) && (
+                    <button type="button" onClick={() => setPaying(e)}
+                      className="mt-2 w-full rounded-xl bg-[#a0712a] py-2.5 text-sm font-semibold text-white transition hover:bg-[#8a5e22]">
+                      {e.payFirst && info.payRule === "PERCENT" && num(e.paidAmount) <= 0
+                        ? L(`Pay Now — ${tk(Math.round(Number(e.grandTotal) * info.payPercent) / 100)} advance (${info.payPercent}%)`, `এখনই পে করুন — ${tk(Math.round(Number(e.grandTotal) * info.payPercent) / 100)} অগ্রিম (${info.payPercent}%)`)
+                        : L(`Pay Now — ${tk(e.due)} due`, `এখনই পে করুন — ${tk(e.due)} বাকি`)}
+                    </button>
+                  )}
                   {/* Once it is an order there is something worth keeping, so there is a copy
                       to keep. The browser's own print dialog saves it as a PDF. */}
                   <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -229,6 +306,15 @@ export function MyOrders() {
         </div>
       )}
       {sheet && <OrderSheet key={sheet.id} e={sheet} language={language} onClose={() => setSheet(null)} />}
+      {paying && (
+        <PayNowModal
+          estimateId={paying.id}
+          estimateNo={paying.estimateNo}
+          due={num(paying.due)}
+          onClose={() => setPaying(null)}
+          onPaid={load}
+        />
+      )}
     </>
   );
 }
@@ -316,7 +402,7 @@ export function OrderSheet({ e, language, onClose }: { e: any; language: string;
       <div id="order-sheet" onMouseDown={(ev) => ev.stopPropagation()} className="mx-auto max-w-[720px] rounded-xl bg-white p-6 text-[#2f241d]">
         <div className="flex items-start justify-between gap-4 border-b border-[#e3c8a7] pb-4">
           <div>
-            <div className="text-lg font-bold tracking-tight">SAS DOOR</div>
+            <div className="text-lg font-bold tracking-tight">{shopName()}</div>
             <div className="text-xs text-[#8a6f5a]">{L("Order confirmation", "অর্ডার কনফার্মেশন")}</div>
           </div>
           <div className="text-right text-sm">

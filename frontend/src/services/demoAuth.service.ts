@@ -7,7 +7,7 @@ export type DemoUser = {
 };
 
 
-let demoUsers:DemoUser[] = [
+const demoUsers:DemoUser[] = [
 
 {
 name:"Demo User",

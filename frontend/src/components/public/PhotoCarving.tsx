@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { DoorPreview } from "@/components/erp/DoorPreview";
+import { DEFAULT_PLACEMENT, guessLeaves, type Leaves, withPlacement } from "@/lib/nokshi/placement";
 import { MaskEditor } from "@/components/nokshi/MaskEditor";
 import { photoForShop } from "@/lib/nokshi/photoForShop";
 import { usePhotoTrace } from "@/lib/nokshi/usePhotoTrace";
@@ -35,11 +36,19 @@ export function PhotoCarving({ open, onClose, onUse, door, t }: {
   t: Record<string, string>;
 }) {
   const tr = usePhotoTrace(open, t.photoNothing);
-  const { step, setStep, opts, setOpts, svg, paths: shapes, coverage, density, busy, err } = tr;
+  const { step, setStep, opts, setOpts, svg: oneColour, paths: shapes, coverage, density, busy, err } = tr;
+  // the photo's own colours when it is colourful, unless the customer picks the door's carving colour
+  const photoColours = opts.colours ?? tr.colourful;
+  const svg = photoColours && tr.colourSvg ? tr.colourSvg : oneColour;
   const [tuning, setTuning] = useState(false);
   const [packing, setPacking] = useState(false);
+  /** One door or a pair, when the customer says; otherwise judged from the photo's shape. */
+  const [pair, setPair] = useState<Leaves | null>(null);
+  const leaves = pair ?? (svg ? guessLeaves(svg, opts.kind) : "single");
+  // fits the door it lands on, keeps clear of the handle, and a pair splits across a double door
+  const placed = svg ? withPlacement(svg, { ...DEFAULT_PLACEMENT, fill: opts.kind === "DOOR", leaves }) : svg;
   const [wasOpen, setWasOpen] = useState(open);
-  if (open !== wasOpen) { setWasOpen(open); if (open) setTuning(false); }
+  if (open !== wasOpen) { setWasOpen(open); if (open) { setTuning(false); setPair(null); } }
 
   if (!open) return null;
 
@@ -48,7 +57,7 @@ export function PhotoCarving({ open, onClose, onUse, door, t }: {
     // A photo that will not shrink must not cost the customer their carving: it goes without.
     const photo = tr.file ? await photoForShop(tr.file).catch(() => null) : null;
     setPacking(false);
-    onUse({ svg, shapes, coverage, density, photo });
+    onUse({ svg: placed, shapes, coverage, density, photo });
   };
 
   const btn = "rounded-md px-5 py-2.5 font-semibold transition disabled:opacity-50";
@@ -149,8 +158,32 @@ export function PhotoCarving({ open, onClose, onUse, door, t }: {
                 <div className="relative flex min-h-[320px] items-center justify-center rounded-lg bg-[#f5e8d7] p-4">
                   {busy && <div className="absolute inset-0 z-10 flex items-center justify-center rounded-lg bg-white/70 text-sm text-[#6d5442]">{t.photoReading}</div>}
                   <DoorPreview type={door.type} heightFt={door.heightFt} widthFt={door.widthFt} doorHex={door.doorHex}
-                    designKey={null} designSvg={svg || null} ornHex={door.ornHex} dims={false} className="max-h-[48vh] w-full" />
+                    designKey={null} designSvg={placed || null} ornHex={door.ornHex} dims={false} className="max-h-[48vh] w-full" />
                 </div>
+                <div className="mt-2">
+                  <div className="mb-1 text-xs font-semibold text-[#6d5442]">{t.photoColours}</div>
+                  <div className="grid grid-cols-2 overflow-hidden rounded-lg border border-[#d9be9b] text-sm">
+                    {([[true, t.photoColoursOwn], [false, t.photoColoursDoor]] as const).map(([v, label]) => (
+                      <button key={String(v)} type="button" aria-pressed={photoColours === v} onClick={() => setOpts((o) => ({ ...o, colours: v }))}
+                        className={`py-2 font-medium ${photoColours === v ? "bg-[#46281b] text-white" : "bg-white hover:bg-[#faf3ea]"}`}>{label}</button>
+                    ))}
+                  </div>
+                  {photoColours && tr.colours.length > 0 && (
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">{tr.colours.map((c) => <span key={c} className="h-4 w-4 rounded-full border border-black/15" style={{ background: c }} />)}</div>
+                  )}
+                </div>
+                {opts.kind === "DOOR" && (
+                  <div className="mt-2">
+                    <div className="mb-1 text-xs font-semibold text-[#6d5442]">{t.photoLeaves}</div>
+                    <div className="grid grid-cols-2 overflow-hidden rounded-lg border border-[#d9be9b] text-sm">
+                      {([["single", t.photoOneDoor], ["double", t.photoPair]] as const).map(([v, label]) => (
+                        <button key={v} type="button" aria-pressed={leaves === v} onClick={() => setPair(v)}
+                          className={`py-2 font-medium ${leaves === v ? "bg-[#46281b] text-white" : "bg-white hover:bg-[#faf3ea]"}`}>{label}</button>
+                      ))}
+                    </div>
+                    <p className="mt-1 text-xs text-[#8a6f5a]">{leaves === "double" ? (door.type === "DOUBLE" ? t.photoPairOnDouble : t.photoPairOnSingle) : (door.type === "DOUBLE" ? t.photoOneOnDouble : t.photoOneOnSingle)}</p>
+                  </div>
+                )}
               </div>
               <MaskEditor mask={tr.mask} erase={opts.erase} onErase={tr.setErase} mirror={opts.symmetric} accent="#a15e2b"
                 labels={{ title: t.photoMask, hint: t.photoEraseHint, brush: t.photoBrush, undo: t.photoUndo, clear: t.photoClearErase }} />

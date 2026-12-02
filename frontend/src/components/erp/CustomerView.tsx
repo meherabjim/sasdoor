@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import { X, ShoppingBag } from "lucide-react";
 import { ftin, num, tk } from "@/lib/erp";
 import { DoorPreview } from "@/components/erp/DoorPreview";
+import { shopName as shopNameNow } from "@/lib/shop";
 
 /**
  * The screen you turn towards the customer.
@@ -61,7 +62,7 @@ export function CustomerView({ open, onClose, onOrder, door, quote, shopName }: 
       <div className="mx-auto max-w-6xl px-5 py-6 lg:px-8 lg:py-10">
         <div className="flex items-start justify-between gap-4">
           <div>
-            <div className="text-lg font-bold tracking-tight text-[#46281b]">{shopName ?? "SAS DOOR"}</div>
+            <div className="text-lg font-bold tracking-tight text-[#46281b]">{shopName || shopNameNow()}</div>
             <p className="text-sm text-[#8a6f5a]">Your door, and what it comes to</p>
           </div>
           <button type="button" onClick={onClose}

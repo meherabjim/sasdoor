@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../config/prisma";
-import { idParam, ok, onlySent, parse, zBool } from "../lib/http";
+import { idParam, ok, onlySent, parse, zBool, zPhone } from "../lib/http";
 
 /**
  * The people in the workshop.
@@ -21,7 +21,7 @@ const r = Router();
 const SKILLS = ["DOOR", "POLISH", "FRAME", "FITTING", "DELIVERY", "OTHER"] as const;
 const body = z.object({
   name: z.string().trim().min(2, "name is too short"),
-  phone: z.string().trim().regex(/^01\d{9}$/, "phone 01XXXXXXXXX").nullish(),
+  phone: zPhone.nullish(),
   skill: z.enum(SKILLS).default("OTHER"),
   note: z.string().trim().nullish(),
   active: zBool.default(true),

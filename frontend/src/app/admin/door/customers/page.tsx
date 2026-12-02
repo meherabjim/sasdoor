@@ -5,6 +5,7 @@ import { useState } from "react";
 import { Plus, Search, Pencil, KeyRound, Link2 } from "lucide-react";
 import { api, fmtDate, tk } from "@/lib/erp";
 import { Badge, Button, ErrorBox, Field, Input, Loading, Modal, PageHeader, Table, Td, Textarea, Toggle, useAction, useLoad } from "@/components/erp/ui";
+import { PHONE_PATTERN } from "@/lib/phone";
 
 /**
  * One page for one person.
@@ -151,7 +152,7 @@ export default function CustomersPage() {
           <form onSubmit={save} className="space-y-4">
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Name"><Input id="c-name" required value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></Field>
-              <Field label="Phone"><Input id="c-phone" required={!edit.user} pattern="01[0-9]{9}" value={edit.phone} onChange={(e) => setEdit({ ...edit, phone: e.target.value })} /></Field>
+              <Field label="Phone"><Input id="c-phone" required={!edit.user} pattern={PHONE_PATTERN} value={edit.phone} onChange={(e) => setEdit({ ...edit, phone: e.target.value })} /></Field>
             </div>
             {edit.user && <Field label="Email"><Input id="c-email" type="email" value={edit.email} onChange={(e) => setEdit({ ...edit, email: e.target.value })} /></Field>}
             <Field label="Address"><Input id="c-addr" value={edit.address} onChange={(e) => setEdit({ ...edit, address: e.target.value })} /></Field>

@@ -55,7 +55,8 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [items, setItems] = useState<Toast[]>([]);
   const push = useCallback((text: string, bad?: boolean) => {
     const id = Date.now() + Math.random();
-    setItems((x) => [...x, { id, text, bad }]);
+    // the same message again replaces the old one instead of stacking up
+    setItems((x) => [...x.filter((t) => t.text !== text), { id, text, bad }]);
     setTimeout(() => setItems((x) => x.filter((t) => t.id !== id)), 3800);
   }, []);
   return (

@@ -6,6 +6,7 @@ import { bad, idParam, ok, onlySent, parse, zBool, zMoney, zPercent } from "../l
 import { resolvePrice } from "../lib/money";
 import { logPrice } from "../lib/priceHistory";
 import { getSettings } from "./settings.routes";
+import { env } from "../config/env";
 
 /** Shared price fields: cost + profit% → sell, or manual sell → profit% */
 const priceFields = { costSingle: zMoney, costDouble: zMoney, profitPercent: zPercent.optional(), sellSingle: zMoney.optional(), sellDouble: zMoney.optional() };
@@ -78,6 +79,7 @@ const designBody = z.object({
   key: z.string().trim().regex(/^[a-z0-9-]+$/, "key must be lowercase letters/numbers").optional(),
   nameEn: z.string().trim().min(2), nameBn: z.string().trim().min(1),
   noteEn: z.string().trim().nullish(), noteBn: z.string().trim().nullish(), svgUrl: z.string().trim().nullish(), allowDouble: zBool.default(true),
+  sourceUrl: z.string().trim().max(500).nullish(),
   origin: z.enum(["BUILTIN", "UPLOADED"]).optional(),
   visibility: z.enum(["PRIVATE", "LIBRARY"]).optional(),
   workersSingle: z.coerce.number().int().min(0).default(0), workersDouble: z.coerce.number().int().min(0).default(0),
@@ -118,6 +120,8 @@ designs.post("/", async (req, res) => {
   const origin = b.origin ?? (b.svgUrl ? "UPLOADED" : "BUILTIN");
   if (origin === "BUILTIN" && !b.key) throw bad("Pick a carving style");
   if (origin === "UPLOADED" && !b.svgUrl) throw bad("An uploaded carving needs its drawing");
+  // only a file this server stored itself
+  if (b.sourceUrl && !b.sourceUrl.startsWith(`${env.publicUrl}/uploads/`)) throw bad("The original file must be uploaded here first");
   const s = await getSettings();
   const d = {
     ...b,

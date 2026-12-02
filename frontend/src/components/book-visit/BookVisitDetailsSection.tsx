@@ -6,6 +6,7 @@ import bn from "../../messages/bn.json";
 import { FormEvent, useState } from "react";
 import { useLanguage } from "../../context/LanguageContext";
 import { apiRequest } from "@/lib/api";
+import { cleanPhone, phonePlaceholder } from "@/lib/phone";
 
 
 export default function BookVisitDetailsSection() {
@@ -19,8 +20,7 @@ export default function BookVisitDetailsSection() {
     e.preventDefault();
     const form = e.currentTarget;
     const fd = new FormData(form);
-    let phone = String(fd.get("phone") || "").replace(/[^0-9]/g, "").replace(/^880/, "");
-    if (/^1\d{9}$/.test(phone)) phone = `0${phone}`;
+    const phone = cleanPhone(String(fd.get("phone") || ""));
     const note = [String(fd.get("email") || "") && `Email: ${fd.get("email")}`, String(fd.get("note") || "")].filter(Boolean).join("\n");
     setSending(true); setMsg(null);
     try {
@@ -315,7 +315,7 @@ export default function BookVisitDetailsSection() {
                   name="phone"
                   required
                   type="tel"
-                  placeholder="(+880) 1XXXXXXXXX"
+                  placeholder={phonePlaceholder()}
                   className="
                     rounded-md
                     border

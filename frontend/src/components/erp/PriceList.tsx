@@ -65,8 +65,11 @@ export function PriceBlock({ v, set, prefix, title, sellOnly }: { v: any; set: (
   );
 }
 
-export function PriceList({ title, sub, path, extras, filterTabs, withLabour, withCrew, renderName, newItem, columnsExtra, extraActions, canDelete, formExtra, reloadKey = 0 }: {
-  title: string; sub: string; path: string; extras: Extra[]; filterTabs?: { key: string; label: string; match: (x: any) => boolean }[];
+export function PriceList({ title, sub, path, listPath, extras, filterTabs, withLabour, withCrew, renderName, newItem, columnsExtra, extraActions, canDelete, formExtra, reloadKey = 0 }: {
+  title: string; sub: string; path: string;
+  /** What to list, when it is not everything under path (saving still goes to path). */
+  listPath?: string;
+  extras: Extra[]; filterTabs?: { key: string; label: string; match: (x: any) => boolean }[];
   withLabour?: boolean;
   /** Show the workers/days block. Design and Labour price lists use it. */
   withCrew?: boolean; renderName: (x: any) => React.ReactNode; newItem: () => any; columnsExtra?: { head: string; cell: (x: any) => React.ReactNode };
@@ -90,7 +93,8 @@ export function PriceList({ title, sub, path, extras, filterTabs, withLabour, wi
    */
   formExtra?: (row: any, close: () => void) => React.ReactNode;
 }) {
-  const { data, loading, error, reload } = useLoad<any[]>(reloadKey ? `${path}${path.includes("?") ? "&" : "?"}k=${reloadKey}` : path);
+  const list = listPath ?? path;
+  const { data, loading, error, reload } = useLoad<any[]>(reloadKey ? `${list}${list.includes("?") ? "&" : "?"}k=${reloadKey}` : list);
   const [tab, setTab] = useState(filterTabs?.[0]?.key ?? "");
   const [edit, setEdit] = useState<any | null>(null);
   const [hist, setHist] = useState<number | null>(null);
